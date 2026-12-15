@@ -1,10 +1,11 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import LibraryView from '@/views/LibraryView.vue';
-import RecentView from '@/views/RecentView.vue';
-import CategoriesView from '@/views/CategoriesView.vue';
-import NotesView from '@/views/NotesView.vue';
-import SettingsView from '@/views/SettingsView.vue';
-import ReaderView from '@/views/ReaderView.vue';
+
+const RecentView = () => import('@/views/RecentView.vue');
+const CategoriesView = () => import('@/views/CategoriesView.vue');
+const NotesView = () => import('@/views/NotesView.vue');
+const SettingsView = () => import('@/views/SettingsView.vue');
+const ReaderView = () => import('@/views/ReaderView.vue');
 
 const router = createRouter({
   history: createWebHistory(),
