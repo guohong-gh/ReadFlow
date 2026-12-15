@@ -8,7 +8,9 @@
 | --- | --- | --- |
 | 版本基线 | 建立 Git 仓库，排除 `target/`、`spikes/`、`release/` 等大目录 | 初始提交 `4925d8e`，约 3 MB |
 | Rust 门禁 | 修复 3 个 clippy 错误，`cargo fmt --check` 通过 | `pnpm check` |
-| 前端检查 | 新增统一命令 `pnpm check`（vue-tsc + fmt + clippy） | `package.json`、README |
+| 前端检查 | 统一命令 `pnpm check`，纳入 ESLint、vue-tsc、fmt、clippy | `package.json`、README |
+| ESLint 门禁 | 接入 ESLint 10 flat config（Vue + TypeScript），修复 8 个真实源码问题，`--max-warnings=0` 通过 | `eslint.config.js`、`pnpm lint`；KI-26 关闭 |
+| E2E 凭据隔离 | 新增内存 keyring 后端，隔离 E2E 设置 `READFLOW_KEYRING_MEMORY=1`，不再读写真实 Windows 凭据管理器 | `src-tauri/src/secrets.rs`、`scripts/e2e-isolated.mjs`；phase6 54/54 |
 | 隔离 E2E | 每次运行独立 Tauri identifier，结束后清理；运行前后校验真实库 | `pnpm test:e2e <脚本>`，`scripts/e2e-isolated.mjs` |
 | 删除一致性 | 书籍及子表删除改为 Rust 单事务，失败回滚；笔记保留并写入书名快照 | `src-tauri/src/db_ops.rs`，2 个 Rust 测试 |
 | 错误显示 | 统一 `errorMessage()`，对象错误不再显示 `[object Object]` | 设置页“仅测试连接”前后对比；`src/utils/error.ts` |
@@ -25,8 +27,6 @@
 | 优先级 | 问题 | 影响 | 建议 |
 | --- | --- | --- | --- |
 | P1 | `ReaderView.vue` 仍有 1,084 行，标注、AI 会话、目录、PDF 扫描仍耦合 | 修改阅读器时回归面大 | 下一步抽 `useReaderAnnotations` 与 `useReaderAiSession` |
-| P1 | 隔离 E2E 仍共享 Windows 凭据管理器 | AI 测试可能使用真实 Key 发起请求 | 为测试使用独立 keyring service，或全部改用 mock provider |
-| P1 | 无 ESLint（KI-26） | 未使用变量、危险模式可能漏检 | 引入 ESLint 9 + `eslint-plugin-vue` + TypeScript 规则，先只报错不自动改 |
 | P1 | 单文件上限 512 MB，整文件一次读入并跨 IPC 复制 | 超大 PDF 可能内存峰值过高 | 评估 range/流式读取；短期降低上限并在界面说明 |
 | P1 | 无持久化日志（KI-09） | 用户问题难以定位 | 结构化日志落盘 + 脱敏 + 滚动清理 |
 | P2 | CSP 保留 `script-src 'unsafe-inline'`（KI-05a） | XSS 防护非最严格 | 评估 nonce/hash；书籍 iframe 已 `script-src 'none'` |
@@ -38,18 +38,20 @@
 
 ## 验证记录
 
-- `pnpm check`：通过（vue-tsc、cargo fmt、clippy `-D warnings`）。
+- `pnpm check`：通过（ESLint `--max-warnings=0`、vue-tsc、cargo fmt、clippy `-D warnings`）。
+- `pnpm lint`：通过，0 error / 0 warning。
 - `cargo test --manifest-path src-tauri/Cargo.toml`：2 passed。
 - `pnpm build`：通过；主 JS 534.63 kB（gzip 170.76），ReaderView 90.06 kB（gzip 28.30），CSS 90.19 kB。
 - `pnpm test:e2e e2e-phase1.mjs`：36/36。
 - `pnpm test:e2e e2e-phase3.mjs`：49/49。
 - `pnpm test:e2e e2e-phase4.mjs`：57/57。
 - `pnpm test:e2e e2e-phase5.mjs`：95/95。
+- `pnpm test:e2e e2e-phase6.mjs`：54/54；使用内存 keyring，真实库未变化。
 - 真实库核对：5 books、0 annotations、0 notes、2 AI 会话、3 AI 消息、5 reading_progress、0 reading_sessions，E2E 后未变化。
 - `pnpm audit`：未验证；npmmirror 不支持 audit endpoint，命令失败。
 
 ## 已知限制
 
-- Tauri identifier 只隔离应用数据，不隔离 Windows 凭据管理器；`e2e-phase6.mjs` 因会写真实凭据被隔离入口拒绝。
-- 隔离 E2E 的 AI 用例必须使用不可达的本地地址（如 `http://127.0.0.1:1/v1`），否则可能命中真实 Key。
+- 隔离 E2E 通过 `READFLOW_KEYRING_MEMORY=1` 使用进程内 keyring；生产构建仍走系统凭据管理器。
+- 隔离 E2E 的 AI 用例使用本地 mock server（`127.0.0.1:8798`）与假 Key，不触碰真实服务。
 - `release/ReadFlow_0.9.3_portable/ReadFlow.exe` 仍是旧构建，本次未重新打包。
