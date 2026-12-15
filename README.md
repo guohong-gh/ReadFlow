@@ -95,7 +95,18 @@ curl.exe -L --ssl-no-revoke -o "$env:LOCALAPPDATA\tauri\MicrosoftEdgeWebview2Set
 
 ## 验收脚本
 
-脚本通过 WebView2 CDP 连接真实应用窗口，仅在开发模式可用。运行前先启动应用：
+脚本通过 WebView2 CDP 连接开发版窗口，仅在开发模式可用。
+
+推荐用隔离入口运行，它会用独立的 Tauri identifier 启动 `tauri dev`，把数据库、封面和设置放到 `%APPDATA%\<本次 identifier>`，结束后清理，并在前后校验真实 `readflow.db` 未被改动：
+
+```powershell
+pnpm test:e2e e2e-phase1.mjs
+pnpm test:e2e e2e-phase5.mjs
+```
+
+隔离入口只接受开发版脚本（`e2e-phaseN.mjs`、`check-epub-regression.mjs`、`check-samples-all.mjs`、`ui-actions.mjs`）；生产版 `check-prod-*` 仍需单独启动 exe。`e2e-phase6.mjs` 会写真实 Windows 凭据管理器，因此不纳入隔离入口，需单独确认后运行。E2E 仍会临时改写 `testdata` 样本，运行前保持该目录干净。
+
+手动方式（连接已启动的应用；不要对真实库执行）：
 
 ```powershell
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9222'
