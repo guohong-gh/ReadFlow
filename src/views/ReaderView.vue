@@ -20,14 +20,9 @@ import {
   X,
 } from 'lucide-vue-next';
 import type {
-  AiAskRequest,
-  AiChatMode,
   Annotation,
   Book,
   HighlightColor,
-  Locator,
-  NoteSeed,
-  ReaderAnnotationHover,
   ReaderLocation,
   ReaderSelection,
   ReaderTocItem,
@@ -40,12 +35,14 @@ import { getBook } from '@/database/repositories/books';
 import { getNote } from '@/database/repositories/notes';
 import { readBookBytes, readBookText, type TextContent } from '@/services/bookFiles';
 import { markBookOpened, loadReadingProgress } from '@/services/readingService';
-import { addAnnotation, loadAnnotations, removeAnnotation } from '@/services/annotationService';
+import { loadAnnotations } from '@/services/annotationService';
 import { useLibraryStore } from '@/stores/library';
 import { useUiStore } from '@/stores/ui';
 import { MIN_FONT, MAX_FONT, useReaderAppearance } from '@/composables/useReaderAppearance';
 import { useReaderProgress } from '@/composables/useReaderProgress';
 import { useReaderNotes } from '@/composables/useReaderNotes';
+import { useReaderAnnotations, locatorTarget } from '@/composables/useReaderAnnotations';
+import { useReaderAiSession } from '@/composables/useReaderAiSession';
 import { errorMessage as messageOf } from '@/utils/error';
 import BaseModal from '@/components/BaseModal.vue';
 import ReaderAnnotationsPanel from '@/components/ReaderAnnotationsPanel.vue';
@@ -73,15 +70,7 @@ const location = ref<ReaderLocation | null>(null);
 const tocOpen = ref(false);
 const styleOpen = ref(false);
 const notesOpen = ref(false);
-const aiOpen = ref(false);
-const aiSelection = ref<ReaderSelection | null>(null);
-const aiRequest = ref<AiAskRequest | null>(null);
-const aiRequestId = ref(0);
-const aiPanelRef = ref<InstanceType<typeof AiPanel> | null>(null);
-const annotations = ref<Annotation[]>([]);
 const selection = ref<ReaderSelection | null>(null);
-const hoveredAnnotation = ref<Annotation | null>(null);
-const hoverPoint = ref({ x: 0, y: 0 });
 const navBusy = ref(false);
 const pdfScanned = ref(false);
 const previouslyFocused = ref<HTMLElement | null>(null);
@@ -132,6 +121,39 @@ const { scheduleSave, flushSave, startSaveHeartbeat, handleVisibility, reset, di
 
 const chapterLabel = computed(() => location.value?.chapterTitle || CHAPTER_LABEL);
 
+let openNoteEditorFn: (annotation: Annotation) => void = () => {};
+const {
+  annotations,
+  hoveredAnnotation,
+  annotationCount,
+  currentBookmark,
+  hoverTypeLabel,
+  hoverQuoteText,
+  hoverNoteText,
+  hoverTipStyle,
+  setAnnotations,
+  reset: resetAnnotations,
+  applyToEngine: applyAnnotationsToEngine,
+  handleHover: handleAnnotationHover,
+  openById: openAnnotationById,
+  createHighlight,
+  toggleBookmark,
+  jumpTo: jumpToAnnotation,
+  remove: deleteAnnotationAction,
+} = useReaderAnnotations({
+  book: () => book.value,
+  engine: () => engine,
+  selection: () => selection.value,
+  pointLocator,
+  clearSelection: () => {
+    engine?.clearSelection?.();
+    selection.value = null;
+  },
+  closePanels: (restoreFocus = true) => closePanels(restoreFocus),
+  openNoteEditor: (annotation) => openNoteEditorFn(annotation),
+  readerStyle: () => readerStyle.value,
+});
+
 const {
   noteOpen,
   noteDraft,
@@ -156,14 +178,38 @@ const {
   selection: () => selection.value,
   chapterLabel: () => chapterLabel.value,
   annotations: () => annotations.value,
-  setAnnotations: (next) => {
-    annotations.value = next;
-  },
-  applyAnnotationsToEngine: () => applyAnnotationsToEngine(),
+  setAnnotations,
+  applyAnnotationsToEngine,
   clearSelection: () => {
     engine?.clearSelection?.();
     selection.value = null;
   },
+});
+openNoteEditorFn = openNoteEditor;
+
+const {
+  aiOpen,
+  aiSelection,
+  aiRequest,
+  aiPanelRef,
+  openAiPanel,
+  closeAiPanel,
+  openAiNoteDoc,
+} = useReaderAiSession({
+  book: () => book.value,
+  selection: () => selection.value,
+  chapterLabel: () => chapterLabel.value,
+  closePanels: (restoreFocus = true) => closePanels(restoreFocus),
+  closeOtherPanels: () => {
+    tocOpen.value = false;
+    styleOpen.value = false;
+    notesOpen.value = false;
+  },
+  clearSelection: () => {
+    engine?.clearSelection?.();
+    selection.value = null;
+  },
+  openNoteDoc,
 });
 
 const percent = computed(() => Math.round((location.value?.percent ?? 0) * 100));
@@ -176,8 +222,6 @@ const pageLabel = computed(() => {
 });
 const canPrev = computed(() => engineReady.value && !navBusy.value && !location.value?.atStart);
 const canNext = computed(() => engineReady.value && !navBusy.value && !location.value?.atEnd);
-const annotationCount = computed(() => annotations.value.length);
-const currentBookmark = computed(() => annotations.value.find((item) => item.type === 'bookmark' && sameBookmark(item, pointLocator())));
 const selectionMenuStyle = computed<Record<string, string>>(() => {
   const rect = selection.value?.rect;
   const viewportWidth = typeof window === 'undefined' ? 1280 : window.innerWidth;
@@ -188,26 +232,6 @@ const selectionMenuStyle = computed<Record<string, string>>(() => {
   const preferredTop = rect ? rect.top - 54 : viewportHeight - 148;
   const top = Math.min(viewportHeight - 70, Math.max(64, preferredTop));
   return { left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, width: `${width}px` };
-});
-const hoverTypeLabel = computed(() => (hoveredAnnotation.value?.noteText ? '批注' : '高亮'));
-const hoverQuoteText = computed(() => (hoveredAnnotation.value?.quoteText ?? '').replace(/\s+/g, ' ').trim());
-const hoverNoteText = computed(() => (hoveredAnnotation.value?.noteText ?? '').trim());
-const hoverTipStyle = computed<Record<string, string>>(() => {
-  const width = 292;
-  const viewportWidth = typeof window === 'undefined' ? 1280 : window.innerWidth;
-  const viewportHeight = typeof window === 'undefined' ? 800 : window.innerHeight;
-  const left = Math.min(viewportWidth - width - 12, Math.max(12, hoverPoint.value.x + 14));
-  const above = hoverPoint.value.y > Math.min(220, viewportHeight - 120);
-  const top = above ? hoverPoint.value.y - 12 : hoverPoint.value.y + 18;
-  return {
-    left: `${Math.round(left)}px`,
-    top: `${Math.round(top)}px`,
-    width: `${width}px`,
-    transform: above ? 'translateY(-100%)' : 'none',
-    '--tip-bg': readerStyle.value.background,
-    '--tip-fg': readerStyle.value.foreground,
-    '--tip-muted': readerStyle.value.muted,
-  };
 });
 
 let unsubscribeLocation: (() => void) | null = null;
@@ -237,127 +261,8 @@ function handleLocation(next: ReaderLocation) {
   scheduleSave(next);
 }
 
-function sameBookmark(annotation: Annotation, locator: Locator | null): boolean {
-  if (!locator || annotation.locator.format !== locator.format) return false;
-  if (locator.format === 'pdf') return annotation.locator.page === locator.page;
-  if (locator.format === 'txt' || locator.format === 'markdown') {
-    return annotation.locator.charOffset === locator.charOffset;
-  }
-  return annotation.locator.anchor === locator.anchor;
-}
-
 function handleSelection(next: ReaderSelection | null) {
   selection.value = next;
-}
-
-function openAiPanel(mode?: AiChatMode) {
-  if (aiOpen.value) {
-    void closePanels();
-    return;
-  }
-  const source = selection.value ?? aiSelection.value;
-  if (source) aiSelection.value = source;
-  tocOpen.value = false;
-  styleOpen.value = false;
-  notesOpen.value = false;
-  aiOpen.value = true;
-  if (mode) {
-    aiRequestId.value += 1;
-    aiRequest.value = {
-      id: aiRequestId.value,
-      mode,
-      selection: source,
-      chapterTitle: source?.chapterTitle ?? chapterLabel.value,
-    };
-  } else {
-    aiRequest.value = null;
-  }
-  engine?.clearSelection?.();
-  selection.value = null;
-}
-
-function handleAnnotationHover(next: ReaderAnnotationHover | null) {
-  if (!next) {
-    hoveredAnnotation.value = null;
-    return;
-  }
-  if (hoveredAnnotation.value?.id === next.id) return;
-  hoveredAnnotation.value = annotations.value.find((item) => item.id === next.id) ?? null;
-  hoverPoint.value = { x: next.x, y: next.y };
-}
-
-function applyAnnotationsToEngine() {
-  engine?.setAnnotations?.(annotations.value);
-}
-
-function openAnnotationById(id: string) {
-  const annotation = annotations.value.find((item) => item.id === id);
-  if (annotation) openNoteEditor(annotation);
-}
-
-async function openAiNoteDoc(seed: NoteSeed) {
-  if (aiOpen.value) {
-    await aiPanelRef.value?.prepareClose?.();
-    aiOpen.value = false;
-    aiRequest.value = null;
-    aiSelection.value = null;
-  }
-  openNoteDoc(seed);
-}
-
-async function createHighlight(color: HighlightColor) {
-  if (!book.value || !selection.value) return;
-  try {
-    const source = selection.value;
-    const saved = await addAnnotation(book.value.id, {
-      type: 'highlight',
-      color,
-      locator: source.locator,
-      quoteText: source.text,
-      contextBefore: source.contextBefore ?? null,
-      contextAfter: source.contextAfter ?? null,
-      chapterTitle: source.chapterTitle,
-    });
-    annotations.value = [saved, ...annotations.value];
-    applyAnnotationsToEngine();
-    engine?.clearSelection?.();
-    selection.value = null;
-    ui.toast('已添加高亮', 'success');
-  } catch (err) {
-    ui.toast(`高亮失败：${messageOf(err)}`, 'error');
-  }
-}
-
-async function toggleBookmark() {
-  if (!book.value) return;
-  const locator = pointLocator();
-  if (!locator) return;
-  try {
-    const current = currentBookmark.value;
-    if (current) {
-      await removeAnnotation(current.id);
-      annotations.value = annotations.value.filter((item) => item.id !== current.id);
-      applyAnnotationsToEngine();
-      ui.toast('已移除书签');
-      return;
-    }
-    const saved = await addAnnotation(book.value.id, {
-      type: 'bookmark',
-      locator,
-      chapterTitle: locator.chapterTitle ?? null,
-    });
-    annotations.value = [saved, ...annotations.value];
-    applyAnnotationsToEngine();
-    ui.toast('已添加书签', 'success');
-  } catch (err) {
-    ui.toast(`书签操作失败：${messageOf(err)}`, 'error');
-  }
-}
-
-function locatorTarget(locator: Locator): string | null {
-  if (locator.format === 'pdf') return `page:${locator.page ?? 1}`;
-  if (locator.format === 'epub') return locator.anchor ?? null;
-  return `offset:${locator.charOffset ?? 0}`;
 }
 
 async function applyNoteTarget(targetEngine: ReaderEngine) {
@@ -386,39 +291,6 @@ async function applyNoteTarget(targetEngine: ReaderEngine) {
     ui.toast('已回到笔记引用的位置');
   } catch {
     ui.toast('无法跳转到笔记引用的位置', 'error');
-  }
-}
-
-async function jumpToAnnotation(annotation: Annotation) {
-  if (!engine) return;
-  closePanels(false);
-  const target = locatorTarget(annotation.locator);
-  if (!target) return;
-  try {
-    await engine.display(target);
-  } catch {
-    ui.toast('无法跳转到该标注', 'error');
-  }
-}
-
-async function deleteAnnotationAction(annotation: Annotation) {
-  const ok = await ui.askConfirm({
-    title: '删除标注',
-    message:
-      annotation.type === 'bookmark'
-        ? '移除这个书签？'
-        : '删除这条标注？原文不会被修改。',
-    confirmText: '删除',
-    danger: true,
-  });
-  if (!ok) return;
-  try {
-    await removeAnnotation(annotation.id);
-    annotations.value = annotations.value.filter((item) => item.id !== annotation.id);
-    applyAnnotationsToEngine();
-    ui.toast('标注已删除');
-  } catch (err) {
-    ui.toast(`删除失败：${messageOf(err)}`, 'error');
   }
 }
 
@@ -463,9 +335,8 @@ async function loadReader() {
   pdfScanned.value = false;
   location.value = null;
   toc.value = [];
-  annotations.value = [];
+  resetAnnotations();
   selection.value = null;
-  hoveredAnnotation.value = null;
   reset();
 
   try {
@@ -550,7 +421,7 @@ async function loadReader() {
 
     engine = openedReader.engine;
     toc.value = openedReader.engine.toc;
-    annotations.value = savedAnnotations;
+    setAnnotations(savedAnnotations);
     unsubscribeLocation = openedReader.engine.onLocation(handleLocation);
     unsubscribeKey = openedReader.engine.onKey(handleKey);
     unsubscribeSelection = openedReader.engine.onSelection?.(handleSelection) ?? null;
@@ -559,7 +430,7 @@ async function loadReader() {
     await openedReader.render();
     if (unmounted) return;
 
-    engine.setAnnotations?.(annotations.value);
+    applyAnnotationsToEngine();
     engineReady.value = true;
     loading.value = false;
     if (opened.format === 'pdf' && engine.hasText) {
@@ -590,11 +461,7 @@ function closePanels(restoreFocus = true) {
   styleOpen.value = false;
   notesOpen.value = false;
   if (aiOpen.value) {
-    const closing = aiPanelRef.value?.prepareClose?.() ?? Promise.resolve(true);
-    void closing.then(() => {
-      aiOpen.value = false;
-      aiRequest.value = null;
-      aiSelection.value = null;
+    void closeAiPanel().then(() => {
       if (wasOpen && restoreFocus) {
         const target = previouslyFocused.value;
         void nextTick(() => target?.focus());
@@ -661,7 +528,7 @@ async function goToChapter(item: ReaderTocItem) {
 
 async function goBack() {
   if (aiOpen.value) {
-    await aiPanelRef.value?.prepareClose?.();
+    await closeAiPanel();
   }
   await flushSave();
   void router.push('/');
