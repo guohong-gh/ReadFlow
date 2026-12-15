@@ -85,13 +85,13 @@ const waitReader = () => page.waitForFunction(() => document.querySelector('.rea
 const footer = async () => (await page.locator('.reader-footer-meta').innerText()).replace(/\n/g, ' ');
 const openPanel = async () => {
   if (!(await page.locator('.reader-ai-panel').count())) {
-    await page.click('.reader-tools button[aria-label="AI 阅读助手"]');
+    await page.click('.reader-tools button[aria-label="阅读助手"]');
     await wait(500);
   }
 };
 const closePanel = async () => {
   if (await page.locator('.reader-ai-panel').count()) {
-    await page.click('.reader-ai-head [aria-label="关闭 AI 面板"]');
+    await page.click('.reader-ai-head [aria-label="关闭阅读助手"]');
     await wait(500);
   }
 };
@@ -192,6 +192,22 @@ async function waitAssistant(count = 1) {
 
 await page.goto('http://localhost:1420/');
 await wait(900);
+const baselineSamples = [
+  { title: 'ReadFlow TXT 样本', file: 'ReadFlow TXT 样本.txt' },
+  { title: 'ReadFlow 验证样书', file: 'ReadFlow 验证样书.epub' },
+  { title: 'ReadFlow PDF 多页样本', file: 'ReadFlow PDF 多页样本.pdf' },
+  { title: 'ReadFlow Markdown 样本', file: 'ReadFlow Markdown 样本.md' },
+];
+for (const sample of baselineSamples) {
+  const list = await dev(() => window.__readflowDev.list());
+  if (list.some((book) => book.title === sample.title)) continue;
+  const imported = await dev(
+    (file) => window.__readflowDev.importPaths([file]),
+    path.join(ROOT, 'testdata', sample.file),
+  );
+  check(`补齐基线 ${sample.title}`, imported.imported === 1, JSON.stringify(imported));
+  await wait(500);
+}
 const books = await dev(() => window.__readflowDev.list());
 const byTitle = (title) => books.find((book) => book.title.includes(title));
 const txtBook = byTitle('TXT 样本');
@@ -209,7 +225,7 @@ const beforeAnnotations = await dev((id) => window.__readflowDev.annotations(id)
 await page.evaluate(async (port) => {
   const service = await import('/src/services/aiService.ts');
   await service.saveAiSettings({
-    providerId: 'default',
+    providerId: 'custom',
     baseUrl: `http://127.0.0.1:${port}/v1`,
     model: 'mock-readflow',
     temperature: 0.3,
@@ -221,17 +237,23 @@ await page.evaluate(async (port) => {
 await page.goto('http://localhost:1420/settings');
 await wait(700);
 check('设置页 AI 区块存在', (await page.locator('.ai-settings').count()) === 1);
-const inputs = page.locator('.ai-settings input');
-check('AI 配置已持久化', (await inputs.nth(0).inputValue()).includes(`:${PORT}`) && (await inputs.nth(1).inputValue()) === 'mock-readflow');
-check('Key 状态显示已保存', (await page.locator('.ai-key-status').innerText()) === '已保存');
-await page.locator('.ai-settings button', { hasText: '测试连接' }).click();
+check(
+  'AI 配置已持久化',
+  (await page.locator('.ai-settings input[type="url"]').inputValue()).includes(`:${PORT}`) &&
+    (await page.locator('.ai-settings input[placeholder="gpt-4o-mini"]').inputValue()) === 'mock-readflow',
+);
+check('Key 状态显示已保存', (await page.locator('.ai-key-status').innerText()).includes('已保存'));
+await page.locator('.ai-actions button', { hasText: '仅测试连接' }).click();
 await page.waitForFunction(() => document.querySelector('.ai-test-result')?.textContent?.includes('连接成功'), null, { timeout: 15000 });
 const testText = await page.locator('.ai-test-result').innerText();
 check('Provider 连通性测试成功', testText.includes('连接成功') && testText.includes('mock-readflow'), testText);
-const settingsRaw = fs.readFileSync(path.join(os.homedir(), 'AppData', 'Roaming', 'com.readflow.app', 'settings.json'), 'utf8');
+const settingsRaw = fs.readFileSync(
+  path.join(os.homedir(), 'AppData', 'Roaming', process.env.READFLOW_E2E_IDENTIFIER ?? 'com.readflow.app', 'settings.json'),
+  'utf8',
+);
 check('settings.json 不含明文 Key', !settingsRaw.includes('mock-key'));
 check('模拟日志不含明文 Key', !fs.readFileSync(MOCK_LOG, 'utf8').includes('mock-key'));
-check('本地数据文件不含明文 Key', containsKey(path.join(os.homedir(), 'AppData', 'Roaming', 'com.readflow.app'), 'mock-key').length === 0);
+check('本地数据文件不含明文 Key', containsKey(path.join(os.homedir(), 'AppData', 'Roaming', process.env.READFLOW_E2E_IDENTIFIER ?? 'com.readflow.app'), 'mock-key').length === 0);
 await shot('00-settings-ai');
 
 // ---------- TXT：解释、多轮、停止、错误、历史 ----------
@@ -339,7 +361,7 @@ await page.keyboard.press('Escape');
 await wait(500);
 check('Escape 关闭 AI 面板', (await page.locator('.reader-ai-panel').count()) === 0);
 
-await page.click('.reader-tools button[aria-label="AI 阅读助手"]');
+await page.click('.reader-tools button[aria-label="阅读助手"]');
 await wait(450);
 await page.click('.reader-ai-head [aria-label="新建会话"]');
 await wait(250);
