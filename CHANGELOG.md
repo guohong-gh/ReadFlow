@@ -14,6 +14,7 @@
 - `ReaderView.vue` 完成标注、AI 会话、引擎生命周期与面板协调拆分，1,329 行降至 728 行；行为由 phase1/4/5/6 回归覆盖。
 - EPUB 全量读取上限调整为 256MB，TXT/Markdown 维持 32MB；超限文件在导入检查阶段提前拒绝。
 - AI Base URL 远程地址强制 HTTPS；仅本机、回环与私网地址允许 HTTP。
+- 删除未使用的 `reading_sessions` 表；迁移 v2 清理旧库，删除书籍时不再执行无效清理。
 
 ### 安全
 

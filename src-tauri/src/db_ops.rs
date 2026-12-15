@@ -49,11 +49,6 @@ pub(crate) async fn delete_book_record_tx(
         .execute(&mut **tx)
         .await?;
 
-    sqlx::query("DELETE FROM reading_sessions WHERE book_id = ?")
-        .bind(book_id)
-        .execute(&mut **tx)
-        .await?;
-
     sqlx::query("DELETE FROM books WHERE id = ?")
         .bind(book_id)
         .execute(&mut **tx)
@@ -100,6 +95,11 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
+        // 与迁移 v2 后的 schema 保持一致。
+        sqlx::raw_sql("DROP TABLE IF EXISTS reading_sessions;")
+            .execute(&pool)
+            .await
+            .unwrap();
         pool
     }
 
@@ -133,13 +133,6 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO reading_sessions (id, book_id, started_at) \
-             VALUES ('s1', 'b1', '2026-01-01T00:00:00Z')",
-        )
-        .execute(pool)
-        .await
-        .unwrap();
-        sqlx::query(
             "INSERT INTO ai_conversations (id, book_id, title, created_at, updated_at) \
              VALUES ('c1', 'b1', 'Chat', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
         )
@@ -164,6 +157,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn migrated_schema_has_no_unused_reading_sessions_table() {
+        let pool = test_pool().await;
+        let tables: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'reading_sessions'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(tables, 0);
+    }
+
+    #[tokio::test]
     async fn delete_book_record_removes_children_and_preserves_notes() {
         let pool = test_pool().await;
         seed(&pool).await;
@@ -175,7 +180,6 @@ mod tests {
         assert_eq!(count(&pool, "books").await, 0);
         assert_eq!(count(&pool, "annotations").await, 0);
         assert_eq!(count(&pool, "reading_progress").await, 0);
-        assert_eq!(count(&pool, "reading_sessions").await, 0);
         assert_eq!(count(&pool, "ai_conversations").await, 0);
         assert_eq!(count(&pool, "ai_messages").await, 0);
         assert_eq!(count(&pool, "notes").await, 1);

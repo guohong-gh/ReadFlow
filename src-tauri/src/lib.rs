@@ -29,12 +29,20 @@ pub fn run() {
             tauri_plugin_sql::Builder::default()
                 .add_migrations(
                     "sqlite:readflow.db",
-                    vec![Migration {
-                        version: 1,
-                        description: "initial schema",
-                        sql: db::INIT_SCHEMA,
-                        kind: MigrationKind::Up,
-                    }],
+                    vec![
+                        Migration {
+                            version: 1,
+                            description: "initial schema",
+                            sql: db::INIT_SCHEMA,
+                            kind: MigrationKind::Up,
+                        },
+                        Migration {
+                            version: 2,
+                            description: "drop unused reading sessions",
+                            sql: "DROP TABLE IF EXISTS reading_sessions;",
+                            kind: MigrationKind::Up,
+                        },
+                    ],
                 )
                 .build(),
         )

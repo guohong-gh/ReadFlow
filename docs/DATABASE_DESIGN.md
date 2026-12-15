@@ -16,7 +16,7 @@
 
 - 迁移 v1 `initial schema` 已真实执行；`INIT_SCHEMA` 的多语句整段建表可用（spike 中发现的执行权限问题已在正式工程按表拆分权限声明修复）。
 - 实测库：9 张表 + `_sqlx_migrations`，`journal_mode=wal`，`foreign_keys=0`（每条连接默认关闭），因此删除完全按应用层显式顺序执行。
-- 删除顺序：`ai_messages → ai_conversations → annotations → reading_progress → reading_sessions → notes(置空 book_id、保留 book_title) → books`；最后删除封面文件，原电子书文件不动。
+- 删除顺序：`ai_messages → ai_conversations → annotations → reading_progress → notes(置空 book_id、保留 book_title) → books`；最后删除封面文件，原电子书文件不动。
 - `cover_path` 存应用数据目录内绝对路径（`covers/{uuid}.png|jpg`），前端通过 `cover_read` 取 data URL，不把图片二进制放进数据库。
 - 阶段 1 只有 `books`、`categories` 有业务数据；阶段 2/3 已使用 `reading_progress` 与 `annotations`，其余表待后续阶段。
 
@@ -77,7 +77,7 @@ CREATE TABLE reading_progress (
 );
 ```
 
-一个书一条最新进度；历史进度只保留在 `reading_sessions`（阶段 5）。保存策略：500ms 防抖 + 5s 心跳强制 + `pagehide`/隐藏/返回/卸载 flush。
+一个书一条最新进度；不保留历史会话，`reading_sessions` 已在迁移 v2 移除。保存策略：500ms 防抖 + 5s 心跳强制 + `pagehide`/隐藏/返回/卸载 flush。
 
 阶段 2 EPUB / PDF 与文本子阶段实现：均采用 500ms 防抖；返回书架、`beforeunload`、组件卸载时 flush。开发计划阶段 3 追加 5s 心跳与 `pagehide`/`visibilitychange` 立即冲刷，保存请求串行化，避免连续滚动时后写覆盖前写。写入为 `INSERT ... ON CONFLICT(book_id) DO UPDATE`，`percent` 在仓储层夹到 0–1。EPUB `locator_json` 示例：
 
@@ -120,17 +120,12 @@ TXT / Markdown `locator_json` 示例：
 
 解析要求 `charOffset` 为非负有限数；恢复时定位到字符偏移最接近的正文块，再按当前字号/行高重算滚动位置。`chapterTitle` 为辅助显示，不参与主定位。
 
-### 2.4 reading_sessions（阶段 5）
+### 2.4 reading_sessions（已移除）
+
+阶段 5 的 v1 schema 曾预留 `reading_sessions` 记录会话时长，但产品未使用。为避免修改已应用迁移的校验和，v1 保持原样；0.9.3 新增迁移 v2 删除旧库与新库中的该表：
 
 ```sql
-CREATE TABLE reading_sessions (
-  id               TEXT PRIMARY KEY,
-  book_id          TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
-  started_at       TEXT NOT NULL,
-  ended_at         TEXT,
-  duration_seconds INTEGER NOT NULL DEFAULT 0 CHECK (duration_seconds >= 0)
-);
-CREATE INDEX idx_sessions_book_date ON reading_sessions(book_id, started_at DESC);
+DROP TABLE IF EXISTS reading_sessions;
 ```
 
 ### 2.5 annotations
