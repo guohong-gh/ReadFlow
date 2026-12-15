@@ -165,17 +165,45 @@ fn key_account(provider_id: &str) -> String {
     format!("provider:{provider_id}")
 }
 
+fn is_local_or_private_host(host: &str) -> bool {
+    let host = host.trim_matches(&['[', ']'][..]);
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback(),
+        Err(_) => false,
+    }
+}
+
 fn validate_base_url(value: &str) -> Result<String, AiError> {
     let url = value.trim().trim_end_matches('/');
     if url.is_empty() {
         return Err(AiError::new("AI_INVALID_URL", "请填写 Base URL", false));
     }
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        return Err(AiError::new(
-            "AI_INVALID_URL",
-            "Base URL 必须以 http:// 或 https:// 开头",
-            false,
-        ));
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|_| AiError::new("AI_INVALID_URL", "Base URL 格式无效，请填写完整地址", false))?;
+    match parsed.scheme() {
+        "https" => {}
+        "http" if parsed.host_str().is_some_and(is_local_or_private_host) => {}
+        "http" => {
+            return Err(AiError::new(
+                "AI_INVALID_URL",
+                "远程 Base URL 必须使用 https://；仅本机或局域网地址可使用 http://",
+                false,
+            ));
+        }
+        _ => {
+            return Err(AiError::new(
+                "AI_INVALID_URL",
+                "Base URL 必须以 http:// 或 https:// 开头",
+                false,
+            ));
+        }
+    }
+    if parsed.host_str().is_none() {
+        return Err(AiError::new("AI_INVALID_URL", "Base URL 缺少主机名", false));
     }
     Ok(url.to_string())
 }
@@ -580,4 +608,31 @@ pub async fn ai_cancel(state: State<'_, AiState>, request_id: String) -> Result<
         token.cancel();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base_url_accepts_https_and_local_http() {
+        assert!(validate_base_url("https://api.example.com/v1").is_ok());
+        assert!(validate_base_url("http://127.0.0.1:8798/v1").is_ok());
+        assert!(validate_base_url("http://localhost:11434/v1").is_ok());
+        assert!(validate_base_url("http://192.168.1.20:8000/v1").is_ok());
+    }
+
+    #[test]
+    fn base_url_rejects_remote_http_and_bad_scheme() {
+        assert_eq!(
+            validate_base_url("http://api.example.com/v1")
+                .unwrap_err()
+                .code,
+            "AI_INVALID_URL"
+        );
+        assert_eq!(
+            validate_base_url("ftp://example.com/v1").unwrap_err().code,
+            "AI_INVALID_URL"
+        );
+    }
 }
