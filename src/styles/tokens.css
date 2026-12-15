@@ -1,0 +1,82 @@
+/* ---------- 设计令牌 ---------- */
+:root {
+  --bg: #f7f7f5;
+  --surface: #ffffff;
+  --surface-muted: #f1f1ee;
+  --surface-sunken: #eaeae6;
+  --text: #252525;
+  --text-secondary: #858585;
+  --text-tertiary: #a6a6a1;
+  --border: #e5e4df;
+  --border-strong: #d6d5cf;
+  --accent: #647d75;
+  --accent-hover: #53675f;
+  --accent-soft: rgba(100, 125, 117, 0.12);
+  --paper: #f4efe5;
+  --paper-text: #2e2a24;
+  --cover-paper: color-mix(in srgb, var(--paper) 94%, var(--paper-text));
+  --danger: #b4584c;
+  --danger-soft: rgba(180, 88, 76, 0.1);
+  --warning: #a97c3f;
+  --warning-soft: rgba(169, 124, 63, 0.12);
+  --success: #5f7f68;
+  --shadow: 0 4px 16px rgba(20, 20, 18, 0.08);
+  --shadow-drawer: -10px 0 30px rgba(20, 20, 18, 0.1);
+  --fmt-epub: #e9efe9;
+  --fmt-pdf: #e8edf3;
+  --fmt-txt: #f3eee2;
+  --fmt-md: #eee9f2;
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg: #191a1c;
+  --surface: #202124;
+  --surface-muted: #26282b;
+  --surface-sunken: #2c2e31;
+  --text: #e7e6e2;
+  --text-secondary: #9c9c98;
+  --text-tertiary: #74746f;
+  --border: #2e3033;
+  --border-strong: #3b3e42;
+  --accent: #7e9a90;
+  --accent-hover: #8faa9f;
+  --accent-soft: rgba(126, 154, 144, 0.16);
+  --paper: #222326;
+  --paper-text: #d8d6d0;
+  --danger: #c97a6d;
+  --danger-soft: rgba(201, 122, 109, 0.14);
+  --warning: #c6a06a;
+  --warning-soft: rgba(198, 160, 106, 0.14);
+  --success: #8aa894;
+  --shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  --shadow-drawer: -10px 0 30px rgba(0, 0, 0, 0.4);
+  --fmt-epub: #2a312c;
+  --fmt-pdf: #262d36;
+  --fmt-txt: #302b24;
+  --fmt-md: #2c2733;
+  color-scheme: dark;
+}
+
+[data-theme="warm"] {
+  --bg: #f5f1ea;
+  --surface: #fffcf6;
+  --surface-muted: #ede8de;
+  --surface-sunken: #e4ded2;
+  --text: #2b2721;
+  --text-secondary: #857a69;
+  --text-tertiary: #a99e8c;
+  --border: #e3dccd;
+  --border-strong: #d3caba;
+  --accent: #6f8477;
+  --accent-hover: #5d7164;
+  --accent-soft: rgba(111, 132, 119, 0.13);
+  --paper: #f4efe5;
+  --paper-text: #2e2a24;
+  --fmt-epub: #e8ede6;
+  --fmt-pdf: #e7ebef;
+  --fmt-txt: #f2ecdd;
+  --fmt-md: #ede7ec;
+  color-scheme: light;
+}
+

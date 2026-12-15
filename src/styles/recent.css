@@ -1,0 +1,231 @@
+/* ---------- 提示条 / 最近阅读 ---------- */
+.alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.alert strong {
+  display: block;
+  font-size: 12.5px;
+}
+
+.alert p {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.alert-warning {
+  background: var(--warning-soft);
+  border-color: color-mix(in srgb, var(--warning) 28%, transparent);
+  color: var(--warning);
+}
+
+.alert-warning p {
+  color: var(--text-secondary);
+}
+
+.alert .btn {
+  margin-left: auto;
+}
+
+.shelf-alert {
+  margin-bottom: 16px;
+}
+
+.recent-strip {
+  margin-bottom: 22px;
+}
+
+.section-title {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  margin: 0 0 8px;
+  font-weight: 500;
+}
+
+.recent-items {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.recent-items::-webkit-scrollbar {
+  display: none;
+}
+
+.recent-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 200px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  transition: background 0.15s;
+}
+
+.recent-item:hover {
+  background: var(--surface-muted);
+}
+
+.recent-cover {
+  width: 38px;
+  height: 52px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--cover-paper);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-primary) 7%, transparent);
+  display: grid;
+  place-items: center;
+  font-size: 7px;
+  letter-spacing: 0.1em;
+  color: color-mix(in srgb, var(--paper-text) 55%, transparent);
+  flex-shrink: 0;
+}
+
+.recent-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.recent-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.recent-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 136px;
+}
+
+.recent-time {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+
+/* ---------- 最近阅读（阅读记录） ---------- */
+.history-list {
+  border-top: 1px solid var(--border);
+}
+
+.history-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.history-row:hover {
+  background: var(--surface-muted);
+}
+
+.history-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.history-cover {
+  width: 44px;
+  height: 58px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--cover-paper);
+  display: grid;
+  place-items: center;
+}
+
+.history-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.history-cover-ph {
+  font-size: 8px;
+  letter-spacing: 0.1em;
+  color: color-mix(in srgb, var(--paper-text) 55%, transparent);
+}
+
+.history-main {
+  min-width: 0;
+}
+
+.history-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.history-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-sub {
+  margin: 2px 0 9px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-bar {
+  height: 2px;
+  max-width: 460px;
+  border-radius: 1px;
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+
+.history-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.history-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  padding-right: 4px;
+}
+
+.history-time {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.history-pct {
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+

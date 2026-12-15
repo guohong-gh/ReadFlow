@@ -1,0 +1,456 @@
+/* ---------- 阅读笔记 ---------- */
+.notes-view {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.notes-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.notes-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  min-width: 240px;
+  flex: 1;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-tertiary);
+}
+
+.notes-search input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.notes-search input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.notes-search .icon-btn {
+  width: 20px;
+  height: 20px;
+}
+
+.notes-book-filter {
+  width: 190px;
+  height: 34px;
+  flex: 0 0 auto;
+}
+
+.notes-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 13px;
+}
+
+.note-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 172px;
+  padding: 15px 16px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+
+.note-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow);
+}
+
+.note-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.note-card-title-wrap {
+  min-width: 0;
+  flex: 1;
+}
+
+.note-card-title {
+  margin: 0 0 5px;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.note-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-height: 18px;
+}
+
+.note-book-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 210px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-chapter {
+  max-width: 180px;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-missing {
+  color: var(--danger);
+  font-size: 10.5px;
+}
+
+.note-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  opacity: 0.45;
+  transition: opacity 150ms ease;
+}
+
+.note-card:hover .note-card-actions,
+.note-card:focus-within .note-card-actions {
+  opacity: 1;
+}
+
+.note-card-actions .icon-btn.danger:hover {
+  color: var(--danger);
+}
+
+.note-card-excerpt {
+  margin: 11px 0 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.75;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.note-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+}
+
+.note-jump-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.note-jump-link:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+.note-card-hint {
+  margin-left: auto;
+  color: var(--text-tertiary);
+}
+
+.notes-loading {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 13px;
+}
+
+.note-skeleton {
+  height: 176px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.notes-filter-empty {
+  min-height: 320px;
+}
+
+/* 笔记编辑器 */
+.note-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 62vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.note-editor-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.note-editor-row.is-single {
+  grid-template-columns: 1fr;
+}
+
+.note-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.note-field > span {
+  color: var(--text-secondary);
+  font-size: 10.5px;
+}
+
+.note-field .settings-input {
+  width: 100%;
+}
+
+.note-link-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.note-link-banner strong {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 11px;
+}
+
+.note-link-banner p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.note-editor-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.note-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 10px 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.note-tab.active {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+}
+
+.note-tab-spacer {
+  flex: 1;
+}
+
+.note-count {
+  color: var(--text-tertiary);
+  font-size: 10px;
+}
+
+.note-textarea {
+  width: 100%;
+  min-height: 292px;
+  max-height: 42vh;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  outline: 0;
+  resize: vertical;
+  background: var(--surface-muted);
+  color: var(--text);
+  font-family: ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  font-size: 12.5px;
+  line-height: 1.75;
+}
+
+.note-textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.note-preview-wrap {
+  min-height: 292px;
+  max-height: 42vh;
+  overflow-y: auto;
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-muted);
+}
+
+.note-preview-empty {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.note-preview {
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.8;
+  word-break: break-word;
+}
+
+.note-preview h1,
+.note-preview h2,
+.note-preview h3,
+.note-preview h4 {
+  margin: 1em 0 0.45em;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.note-preview h1 { font-size: 19px; }
+.note-preview h2 { font-size: 17px; }
+.note-preview h3 { font-size: 15px; }
+.note-preview p { margin: 0.55em 0; }
+.note-preview ul,
+.note-preview ol { margin: 0.55em 0; padding-left: 1.5em; }
+.note-preview li { margin: 0.25em 0; }
+
+.note-preview blockquote {
+  margin: 0.8em 0;
+  padding: 0.2em 0 0.2em 1em;
+  border-left: 2px solid var(--accent);
+  color: var(--text-secondary);
+}
+
+.note-preview code {
+  padding: 0.12em 0.35em;
+  border-radius: 4px;
+  background: var(--surface-sunken);
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  font-size: 0.88em;
+}
+
+.note-preview pre {
+  margin: 0.9em 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.note-preview pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.note-preview a {
+  color: var(--accent);
+}
+
+.note-editor-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 11.5px;
+}
+
+.modal-foot-spacer {
+  flex: 1;
+}
+
+/* AI 回答存为笔记 */
+.reader-ai-note-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 7px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 10.5px;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.reader-ai-note-btn:hover {
+  opacity: 1;
+  text-decoration: underline;
+}
+
+@media (max-width: 900px) {
+  .note-editor-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .notes-list,
+  .notes-loading {
+    grid-template-columns: 1fr;
+  }
+
+  .notes-toolbar {
+    align-items: stretch;
+  }
+
+  .notes-search,
+  .notes-book-filter {
+    width: 100%;
+    flex-basis: 100%;
+  }
+}
