@@ -19,6 +19,7 @@
 ### 安全
 
 - 将 `epubjs` 的传递依赖 `@xmldom/xmldom` 从 0.7.13 override 到 0.8.15，修复 15 个已知 XML 注入/DoS 漏洞。
+- 移除 CSP 的 `script-src 'unsafe-inline'`，主文档仅允许同源脚本。
 
 ## [0.9.3] - 2026-12-14
 

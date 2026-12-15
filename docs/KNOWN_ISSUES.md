@@ -18,7 +18,7 @@
 | 编号 | 问题 | 影响 | 处理 |
 |---|---|---|---|
 | KI-05 | 依赖系统 WebView2 | 干净 Windows 10 可能没有 Runtime，启动白屏或失败 | **安装包自 0.9.1 起内置 Evergreen 引导程序**，安装阶段会自动补齐；绿色版不含引导，仍需预装。真正缺 Runtime 的机器未实测 |
-| KI-05a | CSP 保留 `script-src 'unsafe-inline'` | 主文档允许内联脚本，XSS 防护不是最严格形态 | 为兼容 Vue 内联样式与 EPUB blob iframe 内 epub.js 注入的显式取舍；书籍内脚本仍由 iframe `script-src 'none'` 拦截。尚无独立 XSS 渗透测试 |
+| KI-05a | CSP 已移除 `script-src 'unsafe-inline'` | 主文档仅允许同源脚本；尚无独立 XSS 渗透测试 | 0.9.3 起 CSP 与 devCsp 均只允许同源脚本；Vue 内联样式仍由 `style-src 'unsafe-inline'` 支持，书籍 iframe 仍为 `script-src 'none'` |
 | KI-06 | 只产出 NSIS，不产出 MSI | 需要 MSI/GPO 部署的环境无法直接使用 | 开发计划只要求 NSIS；如需要再补 WiX/MSI |
 | KI-07 | 首次打包 NSIS 解压偶发 `os error 5` | 构建失败，但不影响已生成产物 | 重试成功；通常是杀毒/索引锁定缓存目录，已在 README 记录 |
 | KI-08 | identifier `com.readflow.app` 以 `.app` 结尾 | Tauri 构建警告；macOS 打包前需调整，调整会改变数据目录 | Windows 无影响；macOS 不在当前范围 |

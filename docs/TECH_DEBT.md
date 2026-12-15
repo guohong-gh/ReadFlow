@@ -17,6 +17,7 @@
 | Base URL 协议 | 远程地址强制 HTTPS；仅 localhost、回环、私网与链路本地地址允许 HTTP，兼容本机 Ollama/局域网服务 | `src-tauri/src/ai.rs`；2 个 Rust 测试 |
 | 依赖审计 | 修复 `epubjs → @xmldom/xmldom 0.7.13` 的 15 个已知漏洞，override 到 0.8.15 | `package.json`、`pnpm-lock.yaml`；`pnpm audit --registry=https://registry.npmjs.org --prod` 无已知漏洞 |
 | 死表清理 | 移除未使用的 `reading_sessions`：新增迁移 v2 删除表，删除事务不再清理该表；v1 保持不变以兼容既有迁移校验和 | `src-tauri/src/db.rs`、`lib.rs`、`db_ops.rs`；Rust 测试校验迁移后 schema |
+| CSP 收紧 | 移除 `script-src 'unsafe-inline'`，仅允许同源脚本；书籍 iframe 继续 `script-src 'none'` | `src-tauri/tauri.conf.json`；phase5 阅读器回归 |
 | 隔离 E2E | 每次运行独立 Tauri identifier，结束后清理；运行前后校验真实库 | `pnpm test:e2e <脚本>`，`scripts/e2e-isolated.mjs` |
 | 删除一致性 | 书籍及子表删除改为 Rust 单事务，失败回滚；笔记保留并写入书名快照 | `src-tauri/src/db_ops.rs`，2 个 Rust 测试 |
 | 错误显示 | 统一 `errorMessage()`，对象错误不再显示 `[object Object]` | 设置页“仅测试连接”前后对比；`src/utils/error.ts` |
@@ -33,7 +34,6 @@
 | 优先级 | 问题 | 影响 | 建议 |
 | --- | --- | --- | --- |
 | P2 | `ReaderView.vue` 仍有 728 行，模板与阅读页 UI 集中 | 阅读器 UI 迭代仍有回归面 | 下一步按阅读页区块拆组件，先保持 E2E 行为 |
-| P2 | CSP 保留 `script-src 'unsafe-inline'`（KI-05a） | XSS 防护非最严格 | 评估 nonce/hash；书籍 iframe 已 `script-src 'none'` |
 | P2 | `src-tauri/target` 约 29.2 GB、`spikes` 约 7.1 GB | 占磁盘 | 确认不再需要后清理；已被 `.gitignore` 排除 |
 | P2 | 仍有 44 个脚本，含 10 个 `pdf-*` 手工探针 | 入口分散 | 收敛为 `scripts/e2e/` 与 `scripts/diagnostics/`，其余归档 |
 
