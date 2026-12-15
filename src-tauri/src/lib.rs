@@ -41,6 +41,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             books::book_inspect,
             books::book_read_file,
+            books::book_read_range,
             books::book_read_text,
             books::file_stat,
             books::cover_save,

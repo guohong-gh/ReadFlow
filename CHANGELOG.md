@@ -7,10 +7,12 @@
 ### 新增
 
 - 持久化运行日志：JSON Lines 写入 `%LOCALAPPDATA%\com.readflow.app\logs\readflow.log`，2 MB 滚动保留 3 份；前端未捕获异常、Vue 错误和阅读器打开失败落盘，Key/token 字段脱敏。
+- PDF 按需读取：新增 `book_read_range` 与 `PDFDataRangeTransport`，打开和封面提取只读取需要的字节区间，单次上限 64MB。
 
 ### 变更
 
 - `ReaderView.vue` 完成标注、AI 会话、引擎生命周期与面板协调拆分，1,329 行降至 728 行；行为由 phase1/4/5/6 回归覆盖。
+- EPUB 全量读取上限调整为 256MB，TXT/Markdown 维持 32MB；超限文件在导入检查阶段提前拒绝。
 
 ## [0.9.3] - 2026-12-14
 

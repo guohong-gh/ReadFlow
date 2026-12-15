@@ -2,6 +2,7 @@ import ePub from 'epubjs';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { BookFormat, InspectResult } from '@/types';
 import { readBookBytes } from '@/services/bookFiles';
+import { createLocalPdfTransport } from '@/engines/pdfRange';
 
 export interface ExtractedMeta {
   title: string;
@@ -95,11 +96,12 @@ async function extractEpub(path: string): Promise<ExtractedMeta> {
 }
 
 async function extractPdf(path: string): Promise<ExtractedMeta> {
-  const [pdfjs, buffer] = await Promise.all([import('pdfjs-dist'), readBookBytes(path)]);
+  const pdfjs = await import('pdfjs-dist');
   if (!pdfjs.GlobalWorkerOptions.workerSrc) {
     pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
   }
-  const task = pdfjs.getDocument({ data: buffer });
+  const transport = await createLocalPdfTransport(pdfjs.PDFDataRangeTransport, path);
+  const task = pdfjs.getDocument({ range: transport, disableAutoFetch: true });
   try {
     const pdf = await withTimeout(task.promise, 12000, 'PDF 文件损坏或读取超时');
     let title: string | null = null;

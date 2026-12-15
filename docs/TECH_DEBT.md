@@ -12,6 +12,8 @@
 | ESLint 门禁 | 接入 ESLint 10 flat config（Vue + TypeScript），修复 8 个真实源码问题，`--max-warnings=0` 通过 | `eslint.config.js`、`pnpm lint`；KI-26 关闭 |
 | E2E 凭据隔离 | 新增内存 keyring 后端，隔离 E2E 设置 `READFLOW_KEYRING_MEMORY=1`，不再读写真实 Windows 凭据管理器 | `src-tauri/src/secrets.rs`、`scripts/e2e-isolated.mjs`；phase6 54/54 |
 | 持久化日志 | JSON Lines 落盘，2 MB 滚动保留 3 份；前端未捕获异常、Vue 错误、阅读器打开失败写入，Key/token 字段脱敏 | `src-tauri/src/logging.rs`、`src/services/logger.ts`；phase1 39/39 校验日志存在且不含测试 Key |
+| PDF 按需读取 | 新增 `book_read_range`，PDF 打开与封面元数据改用 `PDFDataRangeTransport` 按需读取字节区间；单次上限 64MB，避免整文件进入内存与 IPC 复制 | `src-tauri/src/books.rs`、`src/engines/pdfRange.ts`；cargo test 6 passed，phase1 39/39、phase5 95/95、phase6 54/54 |
+| 全量读取上限 | EPUB 整文件读取上限降至 256MB，TXT/Markdown 维持 32MB；导入检查阶段提前拒绝超限文件 | `src-tauri/src/books.rs` |
 | 隔离 E2E | 每次运行独立 Tauri identifier，结束后清理；运行前后校验真实库 | `pnpm test:e2e <脚本>`，`scripts/e2e-isolated.mjs` |
 | 删除一致性 | 书籍及子表删除改为 Rust 单事务，失败回滚；笔记保留并写入书名快照 | `src-tauri/src/db_ops.rs`，2 个 Rust 测试 |
 | 错误显示 | 统一 `errorMessage()`，对象错误不再显示 `[object Object]` | 设置页“仅测试连接”前后对比；`src/utils/error.ts` |
@@ -28,7 +30,6 @@
 | 优先级 | 问题 | 影响 | 建议 |
 | --- | --- | --- | --- |
 | P2 | `ReaderView.vue` 仍有 728 行，模板与阅读页 UI 集中 | 阅读器 UI 迭代仍有回归面 | 下一步按阅读页区块拆组件，先保持 E2E 行为 |
-| P1 | 单文件上限 512 MB，整文件一次读入并跨 IPC 复制 | 超大 PDF 可能内存峰值过高 | 评估 range/流式读取；短期降低上限并在界面说明 |
 | P2 | CSP 保留 `script-src 'unsafe-inline'`（KI-05a） | XSS 防护非最严格 | 评估 nonce/hash；书籍 iframe 已 `script-src 'none'` |
 | P2 | `validate_base_url` 允许 `http://` | 远程明文传输 Key 的风险 | 仅允许 localhost/私网使用 http，其余强制 https |
 | P2 | `reading_sessions` 为死表 | 无效 schema 与迁移负担 | 确认无读取后迁移删除 |
@@ -40,9 +41,9 @@
 
 - `pnpm check`：通过（ESLint `--max-warnings=0`、vue-tsc、cargo fmt、clippy `-D warnings`）。
 - `pnpm lint`：通过，0 error / 0 warning。
-- `cargo test --manifest-path src-tauri/Cargo.toml`：4 passed（含日志脱敏 2 个测试）。
-- `pnpm build`：通过；主 JS 535.20 kB（gzip 171.03），ReaderView 92.51 kB（gzip 29.90），CSS 90.19 kB。
-- `pnpm test:e2e e2e-phase1.mjs`：39/39；校验 `readflow.log` 存在且不含测试 Key。
+- `cargo test --manifest-path src-tauri/Cargo.toml`：6 passed（日志脱敏 2 个、删除事务 2 个、PDF 范围读取 2 个）。
+- `pnpm build`：通过；主 JS 535.98 kB（gzip 171.38），ReaderView 92.63 kB（gzip 29.93），CSS 90.19 kB。
+- `pnpm test:e2e e2e-phase1.mjs`：39/39；校验 `readflow.log` 存在且不含测试 Key；PDF 封面经范围读取生成。
 - `pnpm test:e2e e2e-phase3.mjs`：49/49。
 - `pnpm test:e2e e2e-phase4.mjs`：57/57。
 - `pnpm test:e2e e2e-phase5.mjs`：95/95。
@@ -54,4 +55,5 @@
 
 - 隔离 E2E 通过 `READFLOW_KEYRING_MEMORY=1` 使用进程内 keyring；生产构建仍走系统凭据管理器。
 - 隔离 E2E 的 AI 用例使用本地 mock server（`127.0.0.1:8798`）与假 Key，不触碰真实服务。
+- PDF 单次范围读取上限 64MB；单个对象超过上限的极端 PDF 可能读取失败，需专项样本验证。
 - `release/ReadFlow_0.9.3_portable/ReadFlow.exe` 仍是旧构建，本次未重新打包。

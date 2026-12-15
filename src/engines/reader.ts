@@ -42,7 +42,10 @@ export interface OpenEpubOptions {
 }
 
 export interface OpenPdfOptions {
-  data: ArrayBuffer;
+  /** 整文件数据；与 path 二选一。 */
+  data?: ArrayBuffer;
+  /** 本地文件路径；优先使用按需范围读取，避免整文件进入内存。 */
+  path?: string;
   container: HTMLElement;
   initialLocator: Locator | null;
   initialZoom: number;

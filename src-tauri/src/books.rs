@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -11,8 +11,11 @@ use tauri::{AppHandle, Manager};
 
 use crate::error::AppError;
 
-const MAX_READ_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_STREAM_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_READ_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_TEXT_BYTES: u64 = 32 * 1024 * 1024;
+/// 单次 PDF 范围读取上限。pdf.js 会按页/对象请求区间，限制上限避免一次分配过大。
+const MAX_RANGE_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -140,6 +143,24 @@ fn inspect_blocking(path: PathBuf) -> Result<InspectResult, AppError> {
 
     let meta = fs::metadata(&path)?;
     let format = detect_format(&path)?;
+    if (format == "txt" || format == "markdown") && meta.len() > MAX_TEXT_BYTES {
+        return Err(AppError::new(
+            "FILE_TOO_LARGE",
+            "文本文件超过 32MB，暂不支持直接打开",
+        ));
+    }
+    if format == "epub" && meta.len() > MAX_READ_BYTES {
+        return Err(AppError::new(
+            "FILE_TOO_LARGE",
+            "EPUB 超过 256MB，暂不支持直接打开",
+        ));
+    }
+    if format == "pdf" && meta.len() > MAX_STREAM_BYTES {
+        return Err(AppError::new(
+            "FILE_TOO_LARGE",
+            "PDF 超过 512MB，暂不支持直接打开",
+        ));
+    }
     let hash = hash_file(&path)?;
     let (text_prefix, encoding) = if format == "txt" || format == "markdown" {
         let (text, enc) = read_text_prefix(&path)?;
@@ -171,11 +192,59 @@ fn read_file_blocking(path: PathBuf) -> Result<tauri::ipc::Response, AppError> {
     if meta.len() > MAX_READ_BYTES {
         return Err(AppError::new(
             "FILE_TOO_LARGE",
-            "文件超过 512MB，暂不支持直接打开",
+            "文件超过 256MB，暂不支持直接打开",
         ));
     }
     let bytes = fs::read(&path)?;
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// 计算一次范围读取实际应返回的字节数，并拒绝超过上限的请求。
+fn range_take(file_len: u64, offset: u64, requested: u64) -> Result<u64, AppError> {
+    if requested > MAX_RANGE_BYTES {
+        return Err(AppError::new(
+            "FILE_TOO_LARGE",
+            "单次 PDF 范围读取超过 64MB",
+        ));
+    }
+    if offset >= file_len {
+        return Ok(0);
+    }
+    Ok(requested.min(file_len - offset))
+}
+
+fn read_range_blocking(
+    path: PathBuf,
+    offset: u64,
+    length: u64,
+) -> Result<tauri::ipc::Response, AppError> {
+    let meta = fs::metadata(&path).map_err(|_| AppError::new("FILE_MISSING", "文件不存在"))?;
+    if !meta.is_file() {
+        return Err(AppError::new("FILE_MISSING", "文件不存在或不是文件"));
+    }
+    let take = range_take(meta.len(), offset, length)?;
+    if take == 0 {
+        return Ok(tauri::ipc::Response::new(Vec::new()));
+    }
+
+    let mut file = File::open(&path)?;
+    file.seek(SeekFrom::Start(offset))?;
+    let mut bytes = vec![0u8; take as usize];
+    file.read_exact(&mut bytes)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub async fn book_read_range(
+    path: String,
+    offset: u64,
+    length: u64,
+) -> Result<tauri::ipc::Response, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        read_range_blocking(PathBuf::from(path), offset, length)
+    })
+    .await
+    .map_err(|err| AppError::new("BOOK_READ_RANGE", format!("文件范围读取任务失败：{err}")))?
 }
 
 #[tauri::command]
@@ -293,5 +362,24 @@ pub fn cover_delete(app: AppHandle, path: String) -> Result<(), AppError> {
             Ok(())
         }
         Err(_) => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn range_take_clamps_to_file_end() {
+        assert_eq!(range_take(100, 40, 20).unwrap(), 20);
+        assert_eq!(range_take(100, 90, 20).unwrap(), 10);
+        assert_eq!(range_take(100, 100, 20).unwrap(), 0);
+        assert_eq!(range_take(100, 200, 20).unwrap(), 0);
+    }
+
+    #[test]
+    fn range_take_rejects_oversized_request() {
+        let err = range_take(1024, 0, MAX_RANGE_BYTES + 1).unwrap_err();
+        assert_eq!(err.code, "FILE_TOO_LARGE");
     }
 }

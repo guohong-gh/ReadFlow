@@ -137,10 +137,12 @@ export function useReaderEngine(options: ReaderEngineOptions) {
 
       const progressPromise = loadReadingProgress(record.id);
       const annotationsPromise = loadAnnotations(record.id);
-      const contentPromise: Promise<ArrayBuffer | TextContent> =
+      const contentPromise: Promise<ArrayBuffer | TextContent | null> =
         record.format === 'txt' || record.format === 'markdown'
           ? readBookText(record.filePath)
-          : readBookBytes(record.filePath);
+          : record.format === 'pdf'
+            ? Promise.resolve(null)
+            : readBookBytes(record.filePath);
       await options.readReaderSettings();
       const [content, progress, savedAnnotations] = await Promise.all([
         contentPromise,
@@ -163,7 +165,7 @@ export function useReaderEngine(options: ReaderEngineOptions) {
       let openedReader: Awaited<ReturnType<typeof openEpub>>;
       if (opened.format === 'pdf') {
         openedReader = await openPdf({
-          data: content as ArrayBuffer,
+          path: opened.filePath,
           container: options.viewer.value,
           initialLocator: progress?.locator ?? null,
           initialZoom: options.pdfZoom(),

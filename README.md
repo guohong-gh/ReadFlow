@@ -200,8 +200,8 @@ artifacts/        # 阶段验收截图
 
 - 四种格式均已接入阅读器；TXT 以空行/章节标题切块，无章节时回退“正文”；Markdown 使用 markdown-it，禁用内联 HTML。
 - EPUB 以 blobUrl + 沙箱 iframe 渲染，并用 `script-src 'none'` 阻止书籍内脚本；目录/分页/CFI 依赖 epub.js，复杂竖排与固定版式尚未验证。发布前样本已覆盖无封面、单章、1200 段长章节与极简元数据变体。
-- PDF 以 PDF.js 连续滚动渲染，CMap/标准字体资源由 `scripts/copy-pdf-assets.mjs` 同步到 `public/pdfjs/`；已用 100 页、双栏与扫描版样本验证首屏、文本层和页槽。扫描版无文本层时只显示提示，不做 OCR；密码保护与超大 PDF 尚未验证。
-- TXT/Markdown 暂按 32MB 上限整文件读取；已验证 4MB TXT、236KB Markdown 与千段级 DOM，但 32MB 边界、复杂脚注/数学/远程图片未验证。
+- PDF 以 PDF.js 连续滚动渲染，CMap/标准字体资源由 `scripts/copy-pdf-assets.mjs` 同步到 `public/pdfjs/`；已用 100 页、双栏与扫描版样本验证首屏、文本层和页槽。PDF 打开与封面提取通过 Rust `book_read_range` 按需读取字节区间（单次上限 64MB），不再整文件复制进内存；单文件上限 512MB，密码保护与接近上限的超大 PDF 仍待专项压测。扫描版无文本层时只显示提示，不做 OCR。
+- EPUB 仍整文件读取，上限 256MB；TXT/Markdown 暂按 32MB 上限整文件读取。已验证 4MB TXT、236KB Markdown 与千段级 DOM，但 32MB 边界、复杂脚注/数学/远程图片未验证。
 - 高亮重叠、跨块/跨页选区、嵌套链接与表格内的标注尚未系统验证；PDF 跨页选择当前只取第一页，EPUB 仅验证单章内 CFI Range。
 - 笔记搜索为前端包含匹配，未接 FTS5；超大量笔记、导出、双链与 AI 消息“已保存”徽标尚未实现。
 - 标注定位依赖原文件内容与 CFI/字符偏移；换书或大改文件后可能失效，目前无全文搜索回退。

@@ -8,6 +8,7 @@ import type {
   ReaderTocItem,
 } from '@/types';
 import type { OpenPdfOptions, ReaderEngine } from '@/engines/reader';
+import { createLocalPdfTransport } from '@/engines/pdfRange';
 
 type PdfModule = typeof import('pdfjs-dist');
 type TextLayerCtor = new (options: {
@@ -753,8 +754,14 @@ export async function openPdf(options: OpenPdfOptions): Promise<{
   render: () => Promise<void>;
 }> {
   const pdfjs = await loadPdfjs();
+  const source = options.path
+    ? {
+        range: await createLocalPdfTransport(pdfjs.PDFDataRangeTransport, options.path),
+        disableAutoFetch: true,
+      }
+    : { data: options.data };
   const task = pdfjs.getDocument({
-    data: options.data,
+    ...source,
     useSystemFonts: true,
     cMapUrl: `${import.meta.env.BASE_URL}pdfjs/cmaps/`,
     cMapPacked: true,
