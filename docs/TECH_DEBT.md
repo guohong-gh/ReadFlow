@@ -15,6 +15,7 @@
 | PDF 按需读取 | 新增 `book_read_range`，PDF 打开与封面元数据改用 `PDFDataRangeTransport` 按需读取字节区间；单次上限 64MB，避免整文件进入内存与 IPC 复制 | `src-tauri/src/books.rs`、`src/engines/pdfRange.ts`；cargo test 6 passed，phase1 39/39、phase5 95/95、phase6 54/54 |
 | 全量读取上限 | EPUB 整文件读取上限降至 256MB，TXT/Markdown 维持 32MB；导入检查阶段提前拒绝超限文件 | `src-tauri/src/books.rs` |
 | Base URL 协议 | 远程地址强制 HTTPS；仅 localhost、回环、私网与链路本地地址允许 HTTP，兼容本机 Ollama/局域网服务 | `src-tauri/src/ai.rs`；2 个 Rust 测试 |
+| 依赖审计 | 修复 `epubjs → @xmldom/xmldom 0.7.13` 的 15 个已知漏洞，override 到 0.8.15 | `package.json`、`pnpm-lock.yaml`；`pnpm audit --registry=https://registry.npmjs.org --prod` 无已知漏洞 |
 | 隔离 E2E | 每次运行独立 Tauri identifier，结束后清理；运行前后校验真实库 | `pnpm test:e2e <脚本>`，`scripts/e2e-isolated.mjs` |
 | 删除一致性 | 书籍及子表删除改为 Rust 单事务，失败回滚；笔记保留并写入书名快照 | `src-tauri/src/db_ops.rs`，2 个 Rust 测试 |
 | 错误显示 | 统一 `errorMessage()`，对象错误不再显示 `[object Object]` | 设置页“仅测试连接”前后对比；`src/utils/error.ts` |
@@ -33,7 +34,6 @@
 | P2 | `ReaderView.vue` 仍有 728 行，模板与阅读页 UI 集中 | 阅读器 UI 迭代仍有回归面 | 下一步按阅读页区块拆组件，先保持 E2E 行为 |
 | P2 | CSP 保留 `script-src 'unsafe-inline'`（KI-05a） | XSS 防护非最严格 | 评估 nonce/hash；书籍 iframe 已 `script-src 'none'` |
 | P2 | `reading_sessions` 为死表 | 无效 schema 与迁移负担 | 确认无读取后迁移删除 |
-| P2 | 依赖漏洞结论缺失 | 供应链风险未知 | 切换可用的 audit registry 或使用 `pnpm audit --registry=https://registry.npmjs.org` |
 | P2 | `src-tauri/target` 约 29.2 GB、`spikes` 约 7.1 GB | 占磁盘 | 确认不再需要后清理；已被 `.gitignore` 排除 |
 | P2 | 仍有 44 个脚本，含 10 个 `pdf-*` 手工探针 | 入口分散 | 收敛为 `scripts/e2e/` 与 `scripts/diagnostics/`，其余归档 |
 
@@ -49,7 +49,7 @@
 - `pnpm test:e2e e2e-phase5.mjs`：95/95。
 - `pnpm test:e2e e2e-phase6.mjs`：54/54；使用内存 keyring，真实库未变化。
 - 真实库核对：5 books、0 annotations、0 notes、2 AI 会话、3 AI 消息、5 reading_progress、0 reading_sessions，E2E 后未变化。
-- `pnpm audit`：未验证；npmmirror 不支持 audit endpoint，命令失败。
+- `pnpm audit --registry=https://registry.npmjs.org --prod`：通过，无已知漏洞；`@xmldom/xmldom` 已 override 到 0.8.15。
 
 ## 已知限制
 
