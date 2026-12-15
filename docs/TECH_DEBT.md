@@ -56,4 +56,5 @@
 - 隔离 E2E 通过 `READFLOW_KEYRING_MEMORY=1` 使用进程内 keyring；生产构建仍走系统凭据管理器。
 - 隔离 E2E 的 AI 用例使用本地 mock server（`127.0.0.1:8798`）与假 Key，不触碰真实服务。
 - PDF 单次范围读取上限 64MB；单个对象超过上限的极端 PDF 可能读取失败，需专项样本验证。
+- CSP 收紧已在 dev 运行下由 phase1/5/6 验证；生产 exe 尚未重新打包并单独启动验证。
 - `release/ReadFlow_0.9.3_portable/ReadFlow.exe` 仍是旧构建，本次未重新打包。
