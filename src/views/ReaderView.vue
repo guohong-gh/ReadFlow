@@ -6,7 +6,6 @@ import {
   Bookmark,
   ChevronLeft,
   ChevronRight,
-  Coffee,
   List,
   Loader2,
   Maximize2,
@@ -14,11 +13,9 @@ import {
   Highlighter,
   MessagesSquare,
   Minus,
-  Moon,
   NotebookPen,
   Plus,
   Settings2,
-  Sun,
   TriangleAlert,
   X,
 } from 'lucide-vue-next';
@@ -34,12 +31,11 @@ import type {
   ReaderAnnotationHover,
   ReaderLocation,
   ReaderSelection,
-  ReaderStyle,
   ReaderTocItem,
 } from '@/types';
 import type { ReaderEngine } from '@/engines/reader';
 import { openEpub } from '@/engines/epub';
-import { openPdf, PDF_DEFAULT_ZOOM, PDF_MAX_ZOOM, PDF_MIN_ZOOM } from '@/engines/pdf';
+import { openPdf, PDF_MAX_ZOOM, PDF_MIN_ZOOM } from '@/engines/pdf';
 import { openMarkdown, openTxt } from '@/engines/text';
 import { getBook } from '@/database/repositories/books';
 import { createNote, getNote } from '@/database/repositories/notes';
@@ -51,9 +47,9 @@ import {
   loadAnnotations,
   removeAnnotation,
 } from '@/services/annotationService';
-import { readSetting, writeSetting } from '@/services/settingsService';
 import { useLibraryStore } from '@/stores/library';
-import { useUiStore, type Theme } from '@/stores/ui';
+import { useUiStore } from '@/stores/ui';
+import { MIN_FONT, MAX_FONT, useReaderAppearance } from '@/composables/useReaderAppearance';
 import { errorMessage as messageOf } from '@/utils/error';
 import BaseModal from '@/components/BaseModal.vue';
 import ReaderAnnotationsPanel from '@/components/ReaderAnnotationsPanel.vue';
@@ -100,9 +96,6 @@ const noteDocOpen = ref(false);
 const noteDocSeed = ref<NoteSeed | null>(null);
 const noteDocSaving = ref(false);
 const navBusy = ref(false);
-const fontSize = ref(18);
-const lineHeight = ref(1.8);
-const pdfZoom = ref(PDF_DEFAULT_ZOOM);
 const pdfScanned = ref(false);
 const previouslyFocused = ref<HTMLElement | null>(null);
 
@@ -115,42 +108,37 @@ const HIGHLIGHT_COLORS: Array<{ key: HighlightColor; label: string }> = [
 ];
 
 const CHAPTER_LABEL = '正文';
-const MIN_FONT = 14;
-const MAX_FONT = 28;
 const previousTitle = document.title;
-
-const THEME_MAP: Record<Theme, Omit<ReaderStyle, 'fontSize' | 'lineHeight'>> = {
-  light: { background: '#f7f7f5', foreground: '#252525', muted: '#858585', accent: '#647d75' },
-  dark: { background: '#191a1c', foreground: '#e7e6e2', muted: '#9c9c98', accent: '#7e9a90' },
-  warm: { background: '#f5f1ea', foreground: '#2b2721', muted: '#857a69', accent: '#6f8477' },
-};
-
-const themes: Array<{ key: Theme; label: string; icon: typeof Sun }> = [
-  { key: 'light', label: '明亮', icon: Sun },
-  { key: 'dark', label: '暗色', icon: Moon },
-  { key: 'warm', label: '暖色', icon: Coffee },
-];
-
-const lineHeights = [1.6, 1.8, 2.0];
-
-const readerStyle = computed<ReaderStyle>(() => ({
-  ...THEME_MAP[ui.theme],
-  fontSize: fontSize.value,
-  lineHeight: lineHeight.value,
-}));
-
-const readerVars = computed<Record<string, string>>(() => ({
-  '--reader-bg': readerStyle.value.background,
-  '--reader-fg': readerStyle.value.foreground,
-  '--reader-muted': readerStyle.value.muted,
-  '--reader-accent': readerStyle.value.accent,
-}));
 
 const isPdf = computed(() => book.value?.format === 'pdf');
 const isText = computed(() => book.value?.format === 'txt' || book.value?.format === 'markdown');
+let engine: ReaderEngine | null = null;
+
+const {
+  fontSize,
+  lineHeight,
+  pdfZoom,
+  themes,
+  lineHeights,
+  readerStyle,
+  readerVars,
+  zoomPercent,
+  readReaderSettings,
+  applyReaderStyle,
+  changeFont,
+  changeZoom,
+  fitPdfWidth,
+  chooseLineHeight,
+  chooseTheme,
+} = useReaderAppearance({
+  engine: () => engine,
+  isPdf,
+  isText,
+  cfi: () => location.value?.cfi,
+});
+
 const chapterLabel = computed(() => location.value?.chapterTitle || CHAPTER_LABEL);
 const percent = computed(() => Math.round((location.value?.percent ?? 0) * 100));
-const zoomPercent = computed(() => Math.round(pdfZoom.value * 100));
 const pageLabel = computed(() => {
   if (!isPdf.value) return '';
   const page = location.value?.page;
@@ -204,7 +192,6 @@ const hoverTipStyle = computed<Record<string, string>>(() => {
   };
 });
 
-let engine: ReaderEngine | null = null;
 let unsubscribeLocation: (() => void) | null = null;
 let unsubscribeKey: (() => void) | null = null;
 let unsubscribeSelection: (() => void) | null = null;
@@ -230,35 +217,6 @@ function errorOf(err: unknown): ReaderError {
   }
   const formatLabel = book.value ? { epub: 'EPUB', pdf: 'PDF', txt: 'TXT', markdown: 'Markdown' }[book.value.format] : '电子书';
   return { title: '无法打开这本书', message: `请确认文件完整且为有效 ${formatLabel}。${message}` };
-}
-
-function clampFont(value: number): number {
-  return Math.min(MAX_FONT, Math.max(MIN_FONT, Math.round(value)));
-}
-
-async function readReaderSettings() {
-  const [size, height, zoom] = await Promise.all([
-    readSetting<number>('readerFontSize', 18),
-    readSetting<number>('readerLineHeight', 1.8),
-    readSetting<number>('pdfZoom', PDF_DEFAULT_ZOOM),
-  ]);
-  fontSize.value = clampFont(size);
-  lineHeight.value = Math.min(2.2, Math.max(1.5, height));
-  pdfZoom.value = Number.isFinite(zoom)
-    ? Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, zoom))
-    : PDF_DEFAULT_ZOOM;
-}
-
-function applyReaderStyle(keepPosition = true) {
-  if (!engine) return;
-  engine.applyStyle(readerStyle.value);
-  if (isPdf.value || isText.value) return;
-  const cfi = keepPosition ? location.value?.cfi : undefined;
-  if (cfi) {
-    void engine.display(cfi).catch(() => {
-      /* 重排后 CFI 失效时保持当前页 */
-    });
-  }
 }
 
 function scheduleSave(next: ReaderLocation) {
@@ -502,7 +460,8 @@ function openAnnotationNoteDoc(annotation: Annotation) {
   noteDocOpen.value = true;
 }
 
-async function openAiNoteDoc(seed: NoteSeed) {  if (aiOpen.value) {
+async function openAiNoteDoc(seed: NoteSeed) {
+  if (aiOpen.value) {
     await aiPanelRef.value?.prepareClose?.();
     aiOpen.value = false;
     aiRequest.value = null;
@@ -941,48 +900,6 @@ async function goToChapter(item: ReaderTocItem) {
     await engine.display(item.href);
   } catch {
     ui.toast('无法跳转到该章节', 'error');
-  }
-}
-
-function changeFont(delta: number) {
-  const next = clampFont(fontSize.value + delta);
-  if (next === fontSize.value) return;
-  fontSize.value = next;
-  applyReaderStyle();
-  void writeSetting('readerFontSize', next).catch(() => {});
-}
-
-function changeZoom(delta: number) {
-  if (!engine || !isPdf.value) return;
-  const next = Math.round(Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, pdfZoom.value + delta)) * 10) / 10;
-  if (Math.abs(next - pdfZoom.value) < 0.001) return;
-  pdfZoom.value = next;
-  engine.setZoom?.(next);
-  void writeSetting('pdfZoom', next).catch(() => {});
-}
-
-function fitPdfWidth() {
-  if (!engine || !isPdf.value) return;
-  const scale = engine.fitWidth?.();
-  if (!scale) return;
-  pdfZoom.value = scale;
-  void writeSetting('pdfZoom', scale).catch(() => {});
-}
-
-function chooseLineHeight(value: number) {
-  if (lineHeight.value === value) return;
-  lineHeight.value = value;
-  applyReaderStyle();
-  void writeSetting('readerLineHeight', value).catch(() => {});
-}
-
-async function chooseTheme(value: Theme) {
-  if (ui.theme === value) return;
-  try {
-    await ui.setTheme(value);
-    applyReaderStyle();
-  } catch (err) {
-    ui.toast(`主题切换失败：${messageOf(err)}`, 'error');
   }
 }
 
