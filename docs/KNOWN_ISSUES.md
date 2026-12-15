@@ -22,7 +22,7 @@
 | KI-06 | 只产出 NSIS，不产出 MSI | 需要 MSI/GPO 部署的环境无法直接使用 | 开发计划只要求 NSIS；如需要再补 WiX/MSI |
 | KI-07 | 首次打包 NSIS 解压偶发 `os error 5` | 构建失败，但不影响已生成产物 | 重试成功；通常是杀毒/索引锁定缓存目录，已在 README 记录 |
 | KI-08 | identifier `com.readflow.app` 以 `.app` 结尾 | Tauri 构建警告；macOS 打包前需调整，调整会改变数据目录 | Windows 无影响；macOS 不在当前范围 |
-| KI-09 | 未实现持久化文件日志 | 用户/支持人员无法提供日志文件；只能看界面错误 | 文档已改为“未实现”；后续版本补结构化日志与脱敏 |
+| KI-09 | 未实现持久化文件日志 | 用户/支持人员无法提供日志文件；只能看界面错误 | 0.9.3 已补 JSON Lines 文件日志（`%LOCALAPPDATA%\com.readflow.app\logs\readflow.log`，2 MB 滚动、保留 3 份），前端异常与阅读器打开失败落盘，Key/token 脱敏 |
 | KI-09a | 安装/卸载时若 ReadFlow 仍在运行，NSIS 可能等待或失败 | 静默部署脚本被卡住 | 安装/升级/卸载前必须完全退出 ReadFlow（任务管理器确认无 `ReadFlow.exe`）；本次验收已按此流程通过 |
 | KI-09b | 一次性异常：某次安装后，安装目录与 HKCU 卸载注册项在显式卸载前消失 | 若稳定出现，会导致“已安装”状态与磁盘不一致、卸载入口丢失 | 未复现。排查：Defender 无检出、360/管家未运行、`%TEMP%\~nsu*.tmp` 仅一条无法归属的卸载器痕迹、Prefetch 已关闭、USN 需提权未读。重装 `install-0.9.1b`/`install-0.9.1c` 两轮均为“安装→启动→退出后仍在，仅显式卸载才消失”，判定为环境侧一次性异常，不计产品缺陷。复现时用 Process Monitor/Sysmon 抓 `DeleteFile` 并保留临时目录现场 |
 

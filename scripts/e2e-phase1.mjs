@@ -40,6 +40,16 @@ const wait = (ms = 700) => page.waitForTimeout(ms);
 
 try {
   await page.waitForFunction(() => Boolean(window.__readflowDev), null, { timeout: 15000 });
+  await wait(500);
+  const identifier = process.env.READFLOW_E2E_IDENTIFIER;
+  const logPath = path.join(process.env.LOCALAPPDATA ?? '', identifier ?? 'com.readflow.app', 'logs', 'readflow.log');
+  const logText = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : '';
+  check('持久化日志已写入', logText.includes('"target":"app"') && logText.includes('"level":"info"'), logPath);
+  await page.evaluate(() => window.dispatchEvent(new ErrorEvent('error', { message: 'E2E 日志探针' })));
+  await wait(400);
+  const logAfter = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : '';
+  check('前端异常已落盘', logAfter.includes('E2E 日志探针'));
+  check('日志不含测试 Key', !logAfter.includes('mock-key'));
 
   // 1. 四格式导入
   const summary = await dev((paths) => window.__readflowDev.importPaths(paths), Object.values(FILES));

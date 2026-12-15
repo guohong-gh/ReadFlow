@@ -11,16 +11,17 @@
 | 前端检查 | 统一命令 `pnpm check`，纳入 ESLint、vue-tsc、fmt、clippy | `package.json`、README |
 | ESLint 门禁 | 接入 ESLint 10 flat config（Vue + TypeScript），修复 8 个真实源码问题，`--max-warnings=0` 通过 | `eslint.config.js`、`pnpm lint`；KI-26 关闭 |
 | E2E 凭据隔离 | 新增内存 keyring 后端，隔离 E2E 设置 `READFLOW_KEYRING_MEMORY=1`，不再读写真实 Windows 凭据管理器 | `src-tauri/src/secrets.rs`、`scripts/e2e-isolated.mjs`；phase6 54/54 |
+| 持久化日志 | JSON Lines 落盘，2 MB 滚动保留 3 份；前端未捕获异常、Vue 错误、阅读器打开失败写入，Key/token 字段脱敏 | `src-tauri/src/logging.rs`、`src/services/logger.ts`；phase1 39/39 校验日志存在且不含测试 Key |
 | 隔离 E2E | 每次运行独立 Tauri identifier，结束后清理；运行前后校验真实库 | `pnpm test:e2e <脚本>`，`scripts/e2e-isolated.mjs` |
 | 删除一致性 | 书籍及子表删除改为 Rust 单事务，失败回滚；笔记保留并写入书名快照 | `src-tauri/src/db_ops.rs`，2 个 Rust 测试 |
 | 错误显示 | 统一 `errorMessage()`，对象错误不再显示 `[object Object]` | 设置页“仅测试连接”前后对比；`src/utils/error.ts` |
 | 路由拆分 | 除书架外全部路由懒加载 | 主 JS 662.52 kB → 534.63 kB；gzip 209.55 → 170.76 kB |
-| ReaderView 拆分 | 抽出外观、进度、笔记、标注、AI 会话、引擎生命周期、面板协调七个 composable | 1,329 行 → 728 行；phase1 36/36、phase4 57/57、phase5 95/95、phase6 54/54 |
+| ReaderView 拆分 | 抽出外观、进度、笔记、标注、AI 会话、引擎生命周期、面板协调七个 composable | 1,329 行 → 728 行；phase1 39/39、phase4 57/57、phase5 95/95、phase6 54/54 |
 | 样式拆分 | 4,650 行 `main.css` 拆为 14 个分区文件，导入顺序固定 | CSS 产物哈希与拆分前一致：`index-Bh-u5qyQ.css`，90.19 kB |
 | 书架文件检查 | `file_stat` 并发上限 8；缺失标记改为分组批量 UPDATE | `src/utils/async.ts`、`libraryService.ts`、`books.ts` |
 | 大文件阻塞 | `book_inspect`、`book_read_file`、`book_read_text` 移入阻塞线程池 | `src-tauri/src/books.rs` |
 | 脚本清理 | 删除 31 个 `_` 调试/恢复脚本 | 脚本数 75 → 44 |
-| E2E 自包含 | phase3/4/5 不再依赖真实库种子；phase5 覆盖标注、笔记、备份 | phase1 36/36，phase4 57/57，phase5 95/95 |
+| E2E 自包含 | phase3/4/5 不再依赖真实库种子；phase5 覆盖标注、笔记、备份 | phase1 39/39，phase4 57/57，phase5 95/95 |
 
 ## 仍需处理
 
@@ -28,7 +29,6 @@
 | --- | --- | --- | --- |
 | P2 | `ReaderView.vue` 仍有 728 行，模板与阅读页 UI 集中 | 阅读器 UI 迭代仍有回归面 | 下一步按阅读页区块拆组件，先保持 E2E 行为 |
 | P1 | 单文件上限 512 MB，整文件一次读入并跨 IPC 复制 | 超大 PDF 可能内存峰值过高 | 评估 range/流式读取；短期降低上限并在界面说明 |
-| P1 | 无持久化日志（KI-09） | 用户问题难以定位 | 结构化日志落盘 + 脱敏 + 滚动清理 |
 | P2 | CSP 保留 `script-src 'unsafe-inline'`（KI-05a） | XSS 防护非最严格 | 评估 nonce/hash；书籍 iframe 已 `script-src 'none'` |
 | P2 | `validate_base_url` 允许 `http://` | 远程明文传输 Key 的风险 | 仅允许 localhost/私网使用 http，其余强制 https |
 | P2 | `reading_sessions` 为死表 | 无效 schema 与迁移负担 | 确认无读取后迁移删除 |
@@ -40,9 +40,9 @@
 
 - `pnpm check`：通过（ESLint `--max-warnings=0`、vue-tsc、cargo fmt、clippy `-D warnings`）。
 - `pnpm lint`：通过，0 error / 0 warning。
-- `cargo test --manifest-path src-tauri/Cargo.toml`：2 passed。
-- `pnpm build`：通过；主 JS 534.64 kB（gzip 170.76），ReaderView 92.43 kB（gzip 29.86），CSS 90.19 kB。
-- `pnpm test:e2e e2e-phase1.mjs`：36/36。
+- `cargo test --manifest-path src-tauri/Cargo.toml`：4 passed（含日志脱敏 2 个测试）。
+- `pnpm build`：通过；主 JS 535.20 kB（gzip 171.03），ReaderView 92.51 kB（gzip 29.90），CSS 90.19 kB。
+- `pnpm test:e2e e2e-phase1.mjs`：39/39；校验 `readflow.log` 存在且不含测试 Key。
 - `pnpm test:e2e e2e-phase3.mjs`：49/49。
 - `pnpm test:e2e e2e-phase4.mjs`：57/57。
 - `pnpm test:e2e e2e-phase5.mjs`：95/95。

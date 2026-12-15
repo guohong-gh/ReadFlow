@@ -4,6 +4,7 @@ mod books;
 mod db;
 mod db_ops;
 mod error;
+mod logging;
 mod secrets;
 
 use tauri::Manager;
@@ -17,6 +18,9 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .setup(|app| {
+            if let Err(err) = logging::init(app.handle()) {
+                eprintln!("日志初始化失败: {err}");
+            }
             backup::apply_pending_restore(app.handle());
             app.manage(ai::AiState::default());
             Ok(())
@@ -56,6 +60,7 @@ pub fn run() {
             ai::ai_test,
             ai::ai_stream,
             ai::ai_cancel,
+            logging::log_event,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ReadFlow");

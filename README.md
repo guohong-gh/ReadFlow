@@ -60,6 +60,8 @@ cargo check
 cargo clippy --all-targets -- -D warnings
 ```
 
+运行日志写入 `%LOCALAPPDATA%\com.readflow.app\logs\readflow.log`（JSON Lines，2 MB 滚动保留 3 份）。前端未捕获异常、Vue 错误和阅读器打开失败会落盘；Key、token 等敏感字段在写入前脱敏。
+
 生产资源内嵌构建（不打安装包）：
 
 ```powershell

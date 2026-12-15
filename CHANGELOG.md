@@ -2,6 +2,16 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 结构，版本号在正式发布后使用语义化版本。
 
+## [未发布]
+
+### 新增
+
+- 持久化运行日志：JSON Lines 写入 `%LOCALAPPDATA%\com.readflow.app\logs\readflow.log`，2 MB 滚动保留 3 份；前端未捕获异常、Vue 错误和阅读器打开失败落盘，Key/token 字段脱敏。
+
+### 变更
+
+- `ReaderView.vue` 完成标注、AI 会话、引擎生命周期与面板协调拆分，1,329 行降至 728 行；行为由 phase1/4/5/6 回归覆盖。
+
 ## [0.9.3] - 2026-12-14
 
 0.9.3 在 0.9.2 的 AI 设置基础上补上**思考模式开关**，并用真实 DeepSeek 完成四类划词动作、多轮追问、停止生成与存笔记的端到端回归。干净 Windows 10/11 验证仍未执行。

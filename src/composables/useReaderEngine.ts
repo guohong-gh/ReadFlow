@@ -17,6 +17,7 @@ import { markBookOpened, loadReadingProgress } from '@/services/readingService';
 import { loadAnnotations } from '@/services/annotationService';
 import { readBookBytes, readBookText, type TextContent } from '@/services/bookFiles';
 import { useLibraryStore } from '@/stores/library';
+import { logError } from '@/services/logger';
 import { errorMessage } from '@/utils/error';
 
 export interface ReaderError {
@@ -228,7 +229,12 @@ export function useReaderEngine(options: ReaderEngineOptions) {
     } catch (err) {
       if (unmounted) return;
       options.loading.value = false;
-      options.error.value = errorOf(err);
+      const readerError = errorOf(err);
+      options.error.value = readerError;
+      logError('reader', readerError.message, {
+        bookId: options.bookId(),
+        title: readerError.title,
+      });
     }
   }
 
