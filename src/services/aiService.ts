@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { readSetting, writeSetting } from '@/services/settingsService';
 import { inferProviderKind, providerOf, type AiProviderKind } from '@/services/aiProviders';
+import { errorMessage } from '@/utils/error';
 import type {
   AiErrorShape,
   AiProviderConfig,
@@ -105,7 +106,7 @@ export function aiErrorShape(error: unknown): AiErrorShape {
   }
   return {
     code: 'AI_ERROR',
-    message: error instanceof Error ? error.message : String(error),
+    message: errorMessage(error, 'AI 请求失败'),
     retryable: true,
   };
 }

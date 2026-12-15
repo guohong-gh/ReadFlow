@@ -54,6 +54,7 @@ import {
 import { readSetting, writeSetting } from '@/services/settingsService';
 import { useLibraryStore } from '@/stores/library';
 import { useUiStore, type Theme } from '@/stores/ui';
+import { errorMessage as messageOf } from '@/utils/error';
 import BaseModal from '@/components/BaseModal.vue';
 import ReaderAnnotationsPanel from '@/components/ReaderAnnotationsPanel.vue';
 import AiPanel from '@/components/AiPanel.vue';
@@ -217,15 +218,6 @@ let saveQueue: Promise<void> = Promise.resolve();
 let pendingLocation: ReaderLocation | null = null;
 let saveWarningShown = false;
 let unmounted = false;
-
-function messageOf(err: unknown): string {
-  if (err && typeof err === 'object') {
-    const value = err as { message?: unknown; code?: unknown };
-    if (typeof value.message === 'string' && value.message) return value.message;
-    if (typeof value.code === 'string' && value.code) return value.code;
-  }
-  return String(err);
-}
 
 function errorOf(err: unknown): ReaderError {
   const code = (err as { code?: string } | null)?.code;

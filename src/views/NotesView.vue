@@ -17,6 +17,7 @@ import EmptyState from '@/components/EmptyState.vue';
 import NoteEditorModal from '@/components/NoteEditorModal.vue';
 import { createNote, deleteNote, listNotes, updateNote } from '@/database/repositories/notes';
 import { noteExcerpt } from '@/services/markdownService';
+import { errorMessage } from '@/utils/error';
 import { useLibraryStore } from '@/stores/library';
 import { useUiStore } from '@/stores/ui';
 
@@ -53,7 +54,7 @@ async function load() {
     await library.init();
     notes.value = await listNotes();
   } catch (err) {
-    error.value = err instanceof Error ? err.message : String(err);
+    error.value = errorMessage(err);
   } finally {
     loading.value = false;
   }
@@ -91,7 +92,7 @@ async function save(draft: NoteDraft) {
     editing.value = null;
     notes.value = await listNotes();
   } catch (err) {
-    ui.toast(`笔记保存失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+    ui.toast(`笔记保存失败：${errorMessage(err)}`, 'error');
   } finally {
     saving.value = false;
   }
@@ -112,7 +113,7 @@ async function remove(note: Note) {
     editing.value = null;
     ui.toast('笔记已删除');
   } catch (err) {
-    ui.toast(`删除失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+    ui.toast(`删除失败：${errorMessage(err)}`, 'error');
   }
 }
 

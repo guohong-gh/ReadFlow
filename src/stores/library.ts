@@ -16,16 +16,10 @@ import {
 import { importPaths } from '@/services/importService';
 import { readSetting, writeSetting } from '@/services/settingsService';
 import { useUiStore } from '@/stores/ui';
+import { errorMessage as messageOf } from '@/utils/error';
 
 export type LibraryFilter = 'all' | 'unread' | 'reading' | 'finished' | 'favorite';
 export type ViewMode = 'grid' | 'list';
-
-function messageOf(err: unknown): string {
-  if (err && typeof err === 'object' && 'message' in err) {
-    return String((err as { message: unknown }).message);
-  }
-  return String(err);
-}
 
 export const useLibraryStore = defineStore('library', () => {
   const books = ref<Book[]>([]);

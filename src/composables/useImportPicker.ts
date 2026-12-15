@@ -3,6 +3,7 @@ import { useRouter } from 'vue-router';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useLibraryStore } from '@/stores/library';
 import { useUiStore } from '@/stores/ui';
+import { errorMessage } from '@/utils/error';
 
 export function useImportPicker() {
   const library = useLibraryStore();
@@ -26,11 +27,7 @@ export function useImportPicker() {
       await library.importFiles(paths);
       await router.push('/');
     } catch (err) {
-      const message =
-        err && typeof err === 'object' && 'message' in err
-          ? String((err as { message: unknown }).message)
-          : String(err);
-      ui.toast(`导入失败：${message}`, 'error');
+      ui.toast(`导入失败：${errorMessage(err)}`, 'error');
     } finally {
       busy.value = false;
     }

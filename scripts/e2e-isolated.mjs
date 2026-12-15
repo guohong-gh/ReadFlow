@@ -25,6 +25,7 @@ const CDP_PORT = 9222;
 const DEV_PORT = 1420;
 const DEV_SCRIPTS = new Set([
   'check-epub-regression.mjs',
+  'check-error-display.mjs',
   'check-samples-all.mjs',
   'ui-actions.mjs',
 ]);

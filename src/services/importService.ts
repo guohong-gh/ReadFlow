@@ -1,17 +1,11 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Book, BookFormat, ImportOutcome, ImportSummary, InspectResult } from '@/types';
 import { extractMetadata, fileNameOf } from '@/services/metadata';
+import { errorMessage as asMessage } from '@/utils/error';
 import { findByHash, insertBook } from '@/database/repositories/books';
 
 function nowIso(): string {
   return new Date().toISOString();
-}
-
-function asMessage(err: unknown): string {
-  if (err && typeof err === 'object' && 'message' in err) {
-    return String((err as { message: unknown }).message);
-  }
-  return String(err);
 }
 
 async function inspect(path: string): Promise<InspectResult> {

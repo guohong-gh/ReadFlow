@@ -2,6 +2,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import type { Book } from '@/types';
 import { useLibraryStore } from '@/stores/library';
 import { useUiStore } from '@/stores/ui';
+import { errorCode, errorMessage } from '@/utils/error';
 import { FORMAT_LABEL } from '@/utils/format';
 
 const FILTERS = [
@@ -10,20 +11,6 @@ const FILTERS = [
     extensions: ['epub', 'pdf', 'txt', 'md', 'markdown'],
   },
 ];
-
-function errorCode(err: unknown): string {
-  if (err && typeof err === 'object' && 'code' in err) {
-    return String((err as { code: unknown }).code);
-  }
-  return '';
-}
-
-function errorMessage(err: unknown): string {
-  if (err && typeof err === 'object' && 'message' in err) {
-    return String((err as { message: unknown }).message);
-  }
-  return String(err);
-}
 
 export function useBookActions() {
   const library = useLibraryStore();

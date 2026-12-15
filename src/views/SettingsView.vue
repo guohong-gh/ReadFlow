@@ -43,6 +43,7 @@ import {
   testAiConnection,
 } from '@/services/aiService';
 import { AI_PROVIDERS, CUSTOM_PROVIDER, inferProviderKind, providerOf } from '@/services/aiProviders';
+import { errorMessage } from '@/utils/error';
 import type { AiProviderKind, AiSettings } from '@/types';
 
 const library = useLibraryStore();
@@ -137,7 +138,7 @@ async function exportBackup() {
     });
     ui.toast(`已导出备份：${lastBackup.value.bookCount} 本书、${lastBackup.value.annotationCount} 条标注`, 'success');
   } catch (err) {
-    ui.toast(`导出备份失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+    ui.toast(`导出备份失败：${errorMessage(err)}`, 'error');
   } finally {
     backupBusy.value = false;
   }
@@ -162,7 +163,7 @@ async function restoreBackup() {
     restorePending.value = true;
     ui.toast('恢复已准备，请完全退出并重新打开 ReadFlow', 'success');
   } catch (err) {
-    ui.toast(`准备恢复失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+    ui.toast(`准备恢复失败：${errorMessage(err)}`, 'error');
   } finally {
     restoreBusy.value = false;
   }
@@ -234,7 +235,7 @@ async function saveAiConfig() {
     ui.toast(pendingKey ? '配置与 API Key 已保存' : '配置已保存', 'success');
     await testAiProvider();
   } catch (err) {
-    ui.toast(`保存失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+    ui.toast(`保存失败：${errorMessage(err)}`, 'error');
   } finally {
     aiSaveBusy.value = false;
   }
@@ -256,7 +257,7 @@ async function removeAiKeyAction() {
     aiTestResult.value = null;
     ui.toast('API Key 已删除', 'success');
   } catch (err) {
-    ui.toast(`删除 API Key 失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+    ui.toast(`删除 API Key 失败：${errorMessage(err)}`, 'error');
   } finally {
     aiKeyBusy.value = false;
   }
@@ -280,9 +281,9 @@ async function testAiProvider() {
   } catch (err) {
     aiTestResult.value = {
       ok: false,
-      message: err instanceof Error ? err.message : String(err),
+      message: errorMessage(err),
     };
-    ui.toast(`连接失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+    ui.toast(`连接失败：${errorMessage(err)}`, 'error');
   } finally {
     aiTestBusy.value = false;
   }
