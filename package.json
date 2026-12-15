@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node scripts/copy-pdf-assets.mjs && vite",
     "build": "node scripts/copy-pdf-assets.mjs && vue-tsc --noEmit && vite build",
+    "check": "vue-tsc --noEmit && cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
     "typecheck": "vue-tsc --noEmit",
     "sync:pdfjs": "node scripts/copy-pdf-assets.mjs",
     "preview": "vite preview",

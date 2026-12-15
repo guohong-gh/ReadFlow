@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -140,7 +140,11 @@ struct UsagePayload {
 fn validate_provider_id(value: &str) -> Result<String, AiError> {
     let id = value.trim();
     if id.is_empty() || id.len() > 32 {
-        return Err(AiError::new("AI_INVALID_PROVIDER", "Provider 标识无效", false));
+        return Err(AiError::new(
+            "AI_INVALID_PROVIDER",
+            "Provider 标识无效",
+            false,
+        ));
     }
     if !id
         .chars()
@@ -193,8 +197,9 @@ fn validate_config(config: &AiProviderConfig) -> Result<String, AiError> {
             false,
         ));
     }
-    if let Some(mode) = &config.thinking {
-        if mode != "enabled" && mode != "disabled" {
+    match config.thinking.as_deref() {
+        None | Some("enabled") | Some("disabled") => {}
+        Some(_) => {
             return Err(AiError::new(
                 "AI_INVALID_THINKING",
                 "思考模式只支持 enabled 或 disabled",
@@ -202,7 +207,7 @@ fn validate_config(config: &AiProviderConfig) -> Result<String, AiError> {
             ));
         }
     }
-    Ok(validate_base_url(&config.base_url)?)
+    validate_base_url(&config.base_url)
 }
 
 fn chat_url(base_url: &str) -> String {
@@ -219,8 +224,9 @@ fn keyring_error(err: keyring::Error) -> AiError {
 
 fn key_for_provider(provider_id: &str) -> Result<Option<String>, AiError> {
     let account = key_account(&validate_provider_id(provider_id)?);
-    let entry = keyring::Entry::new(KEYRING_SERVICE, &account)
-        .map_err(|err| AiError::new("AI_KEYRING_ERROR", "打开系统凭据失败", false).with_detail(err.to_string()))?;
+    let entry = keyring::Entry::new(KEYRING_SERVICE, &account).map_err(|err| {
+        AiError::new("AI_KEYRING_ERROR", "打开系统凭据失败", false).with_detail(err.to_string())
+    })?;
     match entry.get_password() {
         Ok(value) => Ok(Some(value)),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -234,11 +240,16 @@ fn map_send_error(err: reqwest::Error) -> AiError {
             .with_detail(err.to_string());
     }
     if err.is_body() || err.is_decode() {
-        return AiError::new("AI_NETWORK", "AI 连接中断，请重试", true).with_detail(err.to_string());
+        return AiError::new("AI_NETWORK", "AI 连接中断，请重试", true)
+            .with_detail(err.to_string());
     }
     if err.is_connect() || err.is_request() {
-        return AiError::new("AI_NETWORK", "无法连接 AI 服务，请检查 Base URL 或网络", true)
-            .with_detail(err.to_string());
+        return AiError::new(
+            "AI_NETWORK",
+            "无法连接 AI 服务，请检查 Base URL 或网络",
+            true,
+        )
+        .with_detail(err.to_string());
     }
     AiError::new("AI_NETWORK", "AI 请求失败，请稍后重试", true).with_detail(err.to_string())
 }
@@ -251,8 +262,9 @@ fn map_http_error(status: reqwest::StatusCode, body: &str) -> AiError {
             .with_detail(detail),
         429 => AiError::new("AI_RATE_LIMIT", "请求过于频繁，请稍后重试", true).with_detail(detail),
         400 => AiError::new("AI_BAD_REQUEST", "AI 服务拒绝了请求", false).with_detail(detail),
-        code if code >= 500 => AiError::new("AI_PROVIDER_ERROR", "AI 服务暂时不可用", true)
-            .with_detail(detail),
+        code if code >= 500 => {
+            AiError::new("AI_PROVIDER_ERROR", "AI 服务暂时不可用", true).with_detail(detail)
+        }
         _ => AiError::new("AI_PROVIDER_ERROR", "AI 服务返回异常", true).with_detail(detail),
     }
 }
@@ -265,7 +277,11 @@ fn usage_from_payload(value: Option<UsagePayload>) -> Option<AiUsage> {
     })
 }
 
-async fn send_test(config: &AiProviderConfig, url: &str, key: Option<&str>) -> Result<AiTestResult, AiError> {
+async fn send_test(
+    config: &AiProviderConfig,
+    url: &str,
+    key: Option<&str>,
+) -> Result<AiTestResult, AiError> {
     let client = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(TEST_TIMEOUT)
@@ -288,10 +304,10 @@ async fn send_test(config: &AiProviderConfig, url: &str, key: Option<&str>) -> R
         let body = response.text().await.unwrap_or_default();
         return Err(map_http_error(status, &body));
     }
-    let payload: ChatResponse = response
-        .json()
-        .await
-        .map_err(|err| AiError::new("AI_BAD_RESPONSE", "AI 返回内容不是合法 JSON", true).with_detail(err.to_string()))?;
+    let payload: ChatResponse = response.json().await.map_err(|err| {
+        AiError::new("AI_BAD_RESPONSE", "AI 返回内容不是合法 JSON", true)
+            .with_detail(err.to_string())
+    })?;
     Ok(AiTestResult {
         ok: true,
         latency_ms: started.elapsed().as_millis() as u64,
@@ -448,10 +464,12 @@ async fn run_stream(
                         if let Some(reason) = choice.finish_reason {
                             finish_reason = Some(reason);
                         }
-                        if let Some(delta) = choice.delta.and_then(|delta| delta.content) {
-                            if !delta.is_empty() {
-                                emit_delta(&app, &request_id, &delta);
-                            }
+                        if let Some(delta) = choice
+                            .delta
+                            .and_then(|delta| delta.content)
+                            .filter(|delta| !delta.is_empty())
+                        {
+                            emit_delta(&app, &request_id, &delta);
                         }
                     }
                 }
@@ -499,18 +517,22 @@ pub fn secret_set(provider_id: String, value: String) -> Result<(), AiError> {
     if value.len() > 4096 {
         return Err(AiError::new("AI_INVALID_KEY", "API Key 过长", false));
     }
-    let entry = keyring::Entry::new(KEYRING_SERVICE, &key_account(&provider_id))
-        .map_err(|err| AiError::new("AI_KEYRING_ERROR", "打开系统凭据失败", false).with_detail(err.to_string()))?;
-    entry
-        .set_password(value)
-        .map_err(|err| AiError::new("AI_KEYRING_ERROR", "保存 API Key 失败", false).with_detail(err.to_string()))
+    let entry =
+        keyring::Entry::new(KEYRING_SERVICE, &key_account(&provider_id)).map_err(|err| {
+            AiError::new("AI_KEYRING_ERROR", "打开系统凭据失败", false).with_detail(err.to_string())
+        })?;
+    entry.set_password(value).map_err(|err| {
+        AiError::new("AI_KEYRING_ERROR", "保存 API Key 失败", false).with_detail(err.to_string())
+    })
 }
 
 #[tauri::command]
 pub fn secret_delete(provider_id: String) -> Result<(), AiError> {
     let provider_id = validate_provider_id(&provider_id)?;
-    let entry = keyring::Entry::new(KEYRING_SERVICE, &key_account(&provider_id))
-        .map_err(|err| AiError::new("AI_KEYRING_ERROR", "打开系统凭据失败", false).with_detail(err.to_string()))?;
+    let entry =
+        keyring::Entry::new(KEYRING_SERVICE, &key_account(&provider_id)).map_err(|err| {
+            AiError::new("AI_KEYRING_ERROR", "打开系统凭据失败", false).with_detail(err.to_string())
+        })?;
     match entry.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(err) => Err(keyring_error(err)),
@@ -532,7 +554,11 @@ pub async fn ai_stream(
 ) -> Result<String, AiError> {
     validate_config(&input.config)?;
     if input.request_id.trim().is_empty() {
-        return Err(AiError::new("AI_INVALID_REQUEST", "请求 id 不能为空", false));
+        return Err(AiError::new(
+            "AI_INVALID_REQUEST",
+            "请求 id 不能为空",
+            false,
+        ));
     }
     let request_id = input.request_id;
     let token = CancellationToken::new();

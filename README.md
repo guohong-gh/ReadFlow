@@ -51,6 +51,7 @@ pnpm tauri dev
 常用检查：
 
 ```powershell
+pnpm check                                   # 一键：vue-tsc + cargo fmt --check + cargo clippy -D warnings
 pnpm build                                   # vue-tsc --noEmit + vite build
 pnpm typecheck
 Set-Location src-tauri
