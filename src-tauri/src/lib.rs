@@ -1,0 +1,59 @@
+mod ai;
+mod backup;
+mod books;
+mod db;
+mod error;
+
+use tauri::Manager;
+use tauri_plugin_sql::{Migration, MigrationKind};
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_store::Builder::default().build())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .setup(|app| {
+            backup::apply_pending_restore(app.handle());
+            app.manage(ai::AiState::default());
+            Ok(())
+        })
+        .plugin(
+            tauri_plugin_sql::Builder::default()
+                .add_migrations(
+                    "sqlite:readflow.db",
+                    vec![Migration {
+                        version: 1,
+                        description: "initial schema",
+                        sql: db::INIT_SCHEMA,
+                        kind: MigrationKind::Up,
+                    }],
+                )
+                .build(),
+        )
+        .invoke_handler(tauri::generate_handler![
+            books::book_inspect,
+            books::book_read_file,
+            books::book_read_text,
+            books::file_stat,
+            books::cover_save,
+            books::cover_read,
+            books::cover_delete,
+            backup::backup_stage_path,
+            backup::backup_finalize,
+            backup::backup_validate,
+            backup::backup_restore_prepare,
+            backup::backup_take_restore_result,
+            backup::backup_has_pending_restore,
+            ai::secret_has,
+            ai::secret_hint,
+            ai::secret_set,
+            ai::secret_delete,
+            ai::ai_test,
+            ai::ai_stream,
+            ai::ai_cancel,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running ReadFlow");
+}

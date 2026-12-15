@@ -1,0 +1,40 @@
+import { chromium } from 'playwright';
+
+const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
+const page = browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes('1420'));
+const wait = (ms) => page.waitForTimeout(ms);
+const footer = async () => (await page.locator('.reader-footer-meta').innerText()).replace(/\n/g, ' ');
+await page.waitForFunction(() => Boolean(window.__readflowDev), null, { timeout: 15000 });
+const books = await page.evaluate(() => window.__readflowDev.list());
+const pdf = books.find((b) => b.title === 'ReadFlow PDF 多页样本');
+if (page.url().includes('/read/')) {
+  await page.click('[aria-label="返回书架"]');
+  await wait(900);
+}
+await page.click(`.book-card:has-text("${pdf.title}")`);
+await wait(500);
+await page.click('.detail-read-btn');
+await page.waitForFunction(() => document.querySelector('.reader-viewport.is-ready'), null, { timeout: 20000 });
+await wait(1500);
+await page.click('[aria-label="显示设置"]');
+await wait(500);
+console.log('zoom', await page.locator('.reader-stepper-value').innerText());
+await page.click('.reader-theme:has-text("暗色")');
+await wait(1200);
+console.log('shell bg', await page.locator('.reader-shell').evaluate((el) => getComputedStyle(el).backgroundColor));
+console.log('page bg', await page.locator('.pdf-page').first().evaluate((el) => getComputedStyle(el).backgroundColor));
+await page.screenshot({ path: 'F:/vibeCoding/ReadFlow/artifacts/phase3/04-dark.png' });
+await page.click('[aria-label="关闭显示设置"]');
+await wait(500);
+await page.click('[aria-label="返回书架"]');
+await wait(900);
+const after = await page.evaluate((id) => window.__readflowDev.progress(id), pdf.id);
+console.log('after close', JSON.stringify(after));
+await page.click(`.book-card:has-text("${pdf.title}")`);
+await wait(500);
+await page.click('.detail-read-btn');
+await page.waitForFunction(() => document.querySelector('.reader-viewport.is-ready'), null, { timeout: 20000 });
+await wait(1500);
+console.log('reopened', await footer());
+await page.screenshot({ path: 'F:/vibeCoding/ReadFlow/artifacts/phase3/05-resumed.png' });
+await browser.close();

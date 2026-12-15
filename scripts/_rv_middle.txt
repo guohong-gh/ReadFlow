@@ -1,0 +1,553 @@
+    .then(async () => {
+      try {
+        await persistReadingPosition(
+          bookIdValue,
+          locator,
+          chapterTitleValue,
+          percentValue,
+        );
+      } catch (err) {
+        if (!saveWarningShown) {
+          saveWarningShown = true;
+          ui.toast(`阅读位置保存失败：${messageOf(err)}`, 'error');
+        }
+      }
+    });
+  return saveQueue;
+}
+
+function startSaveHeartbeat() {
+  stopSaveHeartbeat();
+  saveHeartbeat = window.setInterval(() => {
+    if (pendingLocation) void flushSave();
+  }, 5000);
+}
+
+function stopSaveHeartbeat() {
+  if (saveHeartbeat) {
+    window.clearInterval(saveHeartbeat);
+    saveHeartbeat = 0;
+  }
+}
+
+function handleVisibility() {
+  if (document.visibilityState === 'hidden') void flushSave();
+}
+
+function handleLocation(next: ReaderLocation) {
+  location.value = next;
+  scheduleSave(next);
+}
+
+function pointLocator(): Locator | null {
+  const current = location.value;
+  const record = book.value;
+  if (!current || !record) return null;
+  if (record.format === 'pdf') {
+    return {
+      v: 1,
+      format: 'pdf',
+      page: current.page ?? 1,
+      chapterTitle: current.chapterTitle ?? undefined,
+      percent: current.percent,
+    };
+  }
+  if (record.format === 'txt' || record.format === 'markdown') {
+    return {
+      v: 1,
+      format: record.format,
+      charOffset: current.charOffset ?? 0,
+      chapterTitle: current.chapterTitle ?? undefined,
+      percent: current.percent,
+    };
+  }
+  return {
+    v: 1,
+    format: 'epub',
+    anchor: current.cfi,
+    href: current.href,
+    chapterTitle: current.chapterTitle ?? undefined,
+    percent: current.percent,
+  };
+}
+
+function sameBookmark(annotation: Annotation, locator: Locator | null): boolean {
+  if (!locator || annotation.locator.format !== locator.format) return false;
+  if (locator.format === 'pdf') return annotation.locator.page === locator.page;
+  if (locator.format === 'txt' || locator.format === 'markdown') {
+    return annotation.locator.charOffset === locator.charOffset;
+  }
+  return annotation.locator.anchor === locator.anchor;
+}
+
+function handleSelection(next: ReaderSelection | null) {
+  selection.value = next;
+}
+
+function handleAnnotationHover(next: ReaderAnnotationHover | null) {
+  if (!next) {
+    hoveredAnnotation.value = null;
+    return;
+  }
+  if (hoveredAnnotation.value?.id === next.id) return;
+  hoveredAnnotation.value = annotations.value.find((item) => item.id === next.id) ?? null;
+  hoverPoint.value = { x: next.x, y: next.y };
+}
+
+function applyAnnotationsToEngine() {
+  engine?.setAnnotations?.(annotations.value);
+}
+
+async function refreshAnnotations() {
+  if (!bookId.value) return;
+  annotations.value = await loadAnnotations(bookId.value);
+  applyAnnotationsToEngine();
+}
+
+function openAnnotationById(id: string) {
+  const annotation = annotations.value.find((item) => item.id === id);
+  if (annotation) openNoteEditor(annotation);
+}
+
+function openNoteEditor(annotation: Annotation) {
+  noteSource.value = { mode: 'annotation', annotation };
+  noteDraft.value = annotation.noteText ?? '';
+  noteOpen.value = true;
+}
+
+function startSelectionNote() {
+  if (!selection.value) return;
+  noteSource.value = { mode: 'selection', selection: selection.value };
+  noteDraft.value = '';
+  noteOpen.value = true;
+}
+
+function closeNoteEditor() {
+  if (noteSaving.value) return;
+  noteOpen.value = false;
+  noteSource.value = null;
+  noteDraft.value = '';
+}
+
+async function saveNote() {
+  if (!noteSource.value || !book.value || noteSaving.value) return;
+  const value = noteDraft.value.trim();
+  if (!value && noteSource.value.mode === 'selection') {
+    ui.toast('批注内容不能为空', 'error');
+    return;
+  }
+  noteSaving.value = true;
+  try {
+    if (noteSource.value.mode === 'selection') {
+      const source = noteSource.value.selection;
+      const saved = await addAnnotation(book.value.id, {
+        type: 'note',
+        color: 'yellow',
+        locator: source.locator,
+        quoteText: source.text,
+        contextBefore: source.contextBefore ?? null,
+        contextAfter: source.contextAfter ?? null,
+        noteText: value,
+        chapterTitle: source.chapterTitle,
+      });
+      annotations.value = [saved, ...annotations.value];
+      applyAnnotationsToEngine();
+      engine?.clearSelection?.();
+      selection.value = null;
+      ui.toast('已添加批注', 'success');
+    } else {
+      const target = noteSource.value.annotation;
+      const nextType: Annotation['type'] = value
+        ? 'note'
+        : target.locator.charLength && target.locator.charLength > 0
+          ? 'highlight'
+          : target.type;
+      await editAnnotationNote(target.id, value, nextType);
+      annotations.value = annotations.value.map((item) =>
+        item.id === target.id
+          ? {
+              ...item,
+              type: nextType,
+              noteText: value || null,
+              updatedAt: new Date().toISOString(),
+            }
+          : item,
+      );
+      applyAnnotationsToEngine();
+      ui.toast(value ? '批注已更新' : '批注已清空', 'success');
+    }
+    noteOpen.value = false;
+    noteSource.value = null;
+    noteDraft.value = '';
+  } catch (err) {
+    ui.toast(`批注保存失败：${messageOf(err)}`, 'error');
+  } finally {
+    noteSaving.value = false;
+  }
+}
+
+async function createHighlight(color: HighlightColor) {
+  if (!book.value || !selection.value) return;
+  try {
+    const source = selection.value;
+    const saved = await addAnnotation(book.value.id, {
+      type: 'highlight',
+      color,
+      locator: source.locator,
+      quoteText: source.text,
+      contextBefore: source.contextBefore ?? null,
+      contextAfter: source.contextAfter ?? null,
+      chapterTitle: source.chapterTitle,
+    });
+    annotations.value = [saved, ...annotations.value];
+    applyAnnotationsToEngine();
+    engine?.clearSelection?.();
+    selection.value = null;
+    ui.toast('已添加高亮', 'success');
+  } catch (err) {
+    ui.toast(`高亮失败：${messageOf(err)}`, 'error');
+  }
+}
+
+async function toggleBookmark() {
+  if (!book.value) return;
+  const locator = pointLocator();
+  if (!locator) return;
+  try {
+    const current = currentBookmark.value;
+    if (current) {
+      await removeAnnotation(current.id);
+      annotations.value = annotations.value.filter((item) => item.id !== current.id);
+      applyAnnotationsToEngine();
+      ui.toast('已移除书签');
+      return;
+    }
+    const saved = await addAnnotation(book.value.id, {
+      type: 'bookmark',
+      locator,
+      chapterTitle: locator.chapterTitle ?? null,
+    });
+    annotations.value = [saved, ...annotations.value];
+    applyAnnotationsToEngine();
+    ui.toast('已添加书签', 'success');
+  } catch (err) {
+    ui.toast(`书签操作失败：${messageOf(err)}`, 'error');
+  }
+}
+
+async function jumpToAnnotation(annotation: Annotation) {
+  if (!engine) return;
+  closePanels(false);
+  const target =
+    annotation.locator.format === 'pdf'
+      ? `page:${annotation.locator.page ?? 1}`
+      : annotation.locator.format === 'epub'
+        ? annotation.locator.anchor ?? ''
+        : `offset:${annotation.locator.charOffset ?? 0}`;
+  if (!target) return;
+  try {
+    await engine.display(target);
+  } catch {
+    ui.toast('无法跳转到该标注', 'error');
+  }
+}
+
+async function deleteAnnotationAction(annotation: Annotation) {
+  const ok = await ui.askConfirm({
+    title: '删除标注',
+    message:
+      annotation.type === 'bookmark'
+        ? '移除这个书签？'
+        : '删除这条标注？原文不会被修改。',
+    confirmText: '删除',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await removeAnnotation(annotation.id);
+    annotations.value = annotations.value.filter((item) => item.id !== annotation.id);
+    applyAnnotationsToEngine();
+    ui.toast('标注已删除');
+  } catch (err) {
+    ui.toast(`删除失败：${messageOf(err)}`, 'error');
+  }
+}
+
+function handleKey(event: KeyboardEvent) {
+  const target = event.target as HTMLElement | null;
+  if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+  if (event.key === 'Escape') {
+    if (tocOpen.value || styleOpen.value || notesOpen.value) {
+      event.preventDefault();
+      closePanels();
+    }
+    return;
+  }
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === 'ArrowRight' || event.key === 'PageDown') {
+    event.preventDefault();
+    void nextPage();
+  } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+    event.preventDefault();
+    void prevPage();
+  }
+}
+
+function attachResize() {
+  resizeObserver?.disconnect();
+  if (!viewer.value) return;
+  resizeObserver = new ResizeObserver(() => {
+    if (resizeFrame) cancelAnimationFrame(resizeFrame);
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = 0;
+      if (!engine || !viewer.value) return;
+      engine.resize(viewer.value.clientWidth, viewer.value.clientHeight);
+    });
+  });
+  resizeObserver.observe(viewer.value);
+}
+
+async function loadReader() {
+  loading.value = true;
+  error.value = null;
+  engineReady.value = false;
+  location.value = null;
+  toc.value = [];
+  annotations.value = [];
+  selection.value = null;
+  hoveredAnnotation.value = null;
+  saveWarningShown = false;
+
+  try {
+    const record = await getBook(bookId.value);
+    if (!record) throw { code: 'BOOK_NOT_FOUND', message: '书籍记录不存在' };
+    book.value = record;
+    document.title = `${record.title} · ReadFlow`;
+
+    if (
+      record.format !== 'epub' &&
+      record.format !== 'pdf' &&
+      record.format !== 'txt' &&
+      record.format !== 'markdown'
+    ) {
+      throw { code: 'UNSUPPORTED_FORMAT', message: '暂不支持该格式' };
+    }
+    if (record.missing) {
+      throw { code: 'FILE_MISSING', message: '文件缺失' };
+    }
+
+    const progressPromise = loadReadingProgress(record.id);
+    const annotationsPromise = loadAnnotations(record.id);
+    const contentPromise: Promise<ArrayBuffer | TextContent> =
+      record.format === 'txt' || record.format === 'markdown'
+        ? readBookText(record.filePath)
+        : readBookBytes(record.filePath);
+    await readReaderSettings();
+    const [content, progress, savedAnnotations] = await Promise.all([
+      contentPromise,
+      progressPromise,
+      annotationsPromise,
+    ]);
+
+    const opened = await markBookOpened(record);
+    if (unmounted) return;
+    book.value = opened;
+    library.updateLocal(opened.id, {
+      status: opened.status,
+      lastOpenedAt: opened.lastOpenedAt,
+      updatedAt: opened.updatedAt,
+    });
+
+    await nextTick();
+    if (!viewer.value) throw new Error('阅读区域尚未就绪');
+
+    let openedReader: Awaited<ReturnType<typeof openEpub>>;
+    if (opened.format === 'pdf') {
+      openedReader = await openPdf({
+        data: content as ArrayBuffer,
+        container: viewer.value,
+        initialLocator: progress?.locator ?? null,
+        initialZoom: pdfZoom.value,
+      });
+    } else if (opened.format === 'epub') {
+      openedReader = await openEpub({
+        data: content as ArrayBuffer,
+        container: viewer.value,
+        style: readerStyle.value,
+        initialLocator: progress?.locator ?? null,
+      });
+    } else {
+      const text = (content as TextContent).text;
+      openedReader =
+        opened.format === 'markdown'
+          ? await openMarkdown({
+              text,
+              container: viewer.value,
+              style: readerStyle.value,
+              initialLocator: progress?.locator ?? null,
+            })
+          : await openTxt({
+              text,
+              container: viewer.value,
+              style: readerStyle.value,
+              initialLocator: progress?.locator ?? null,
+            });
+    }
+    if (unmounted) {
+      await openedReader.engine.destroy();
+      return;
+    }
+
+    engine = openedReader.engine;
+    toc.value = openedReader.engine.toc;
+    annotations.value = savedAnnotations;
+    unsubscribeLocation = openedReader.engine.onLocation(handleLocation);
+    unsubscribeKey = openedReader.engine.onKey(handleKey);
+    unsubscribeSelection = openedReader.engine.onSelection?.(handleSelection) ?? null;
+    unsubscribeAnnotation = openedReader.engine.onAnnotationClick?.(openAnnotationById) ?? null;
+    unsubscribeHover = openedReader.engine.onAnnotationHover?.(handleAnnotationHover) ?? null;
+    await openedReader.render();
+    if (unmounted) return;
+
+    engine.setAnnotations?.(annotations.value);
+    engineReady.value = true;
+    loading.value = false;
+    attachResize();
+    await nextTick();
+    if (viewer.value) engine.resize(viewer.value.clientWidth, viewer.value.clientHeight);
+  } catch (err) {
+    if (unmounted) return;
+    loading.value = false;
+    error.value = errorOf(err);
+  }
+}
+
+function closePanels(restoreFocus = true) {
+  const wasOpen = tocOpen.value || styleOpen.value || notesOpen.value;
+  tocOpen.value = false;
+  styleOpen.value = false;
+  notesOpen.value = false;
+  if (wasOpen && restoreFocus) {
+    const target = previouslyFocused.value;
+    void nextTick(() => target?.focus());
+  }
+}
+
+function openPanel(panel: 'toc' | 'style' | 'notes', event: MouseEvent) {
+  previouslyFocused.value = event.currentTarget as HTMLElement;
+  const nextToc = panel === 'toc';
+  const nextStyle = panel === 'style';
+  const nextNotes = panel === 'notes';
+  const wasOpen =
+    (nextToc && tocOpen.value) ||
+    (nextStyle && styleOpen.value) ||
+    (nextNotes && notesOpen.value);
+  tocOpen.value = wasOpen ? false : nextToc;
+  styleOpen.value = wasOpen ? false : nextStyle;
+  notesOpen.value = wasOpen ? false : nextNotes;
+}
+
+async function nextPage() {
+  if (!engine || navBusy.value) return;
+  navBusy.value = true;
+  try {
+    await engine.next();
+  } catch {
+    /* 已到书末 */
+  } finally {
+    navBusy.value = false;
+  }
+}
+
+async function prevPage() {
+  if (!engine || navBusy.value) return;
+  navBusy.value = true;
+  try {
+    await engine.prev();
+  } catch {
+    /* 已到书首 */
+  } finally {
+    navBusy.value = false;
+  }
+}
+
+async function goToChapter(item: ReaderTocItem) {
+  if (!engine) return;
+  closePanels(false);
+  try {
+    await engine.display(item.href);
+  } catch {
+    ui.toast('无法跳转到该章节', 'error');
+  }
+}
+
+function changeFont(delta: number) {
+  const next = clampFont(fontSize.value + delta);
+  if (next === fontSize.value) return;
+  fontSize.value = next;
+  applyReaderStyle();
+  void writeSetting('readerFontSize', next).catch(() => {});
+}
+
+function changeZoom(delta: number) {
+  if (!engine || !isPdf.value) return;
+  const next = Math.round(Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, pdfZoom.value + delta)) * 10) / 10;
+  if (Math.abs(next - pdfZoom.value) < 0.001) return;
+  pdfZoom.value = next;
+  engine.setZoom?.(next);
+  void writeSetting('pdfZoom', next).catch(() => {});
+}
+
+function fitPdfWidth() {
+  if (!engine || !isPdf.value) return;
+  const scale = engine.fitWidth?.();
+  if (!scale) return;
+  pdfZoom.value = scale;
+  void writeSetting('pdfZoom', scale).catch(() => {});
+}
+
+function chooseLineHeight(value: number) {
+  if (lineHeight.value === value) return;
+  lineHeight.value = value;
+  applyReaderStyle();
+  void writeSetting('readerLineHeight', value).catch(() => {});
+}
+
+async function chooseTheme(value: Theme) {
+  if (ui.theme === value) return;
+  try {
+    await ui.setTheme(value);
+    applyReaderStyle();
+  } catch (err) {
+    ui.toast(`主题切换失败：${messageOf(err)}`, 'error');
+  }
+}
+
+async function goBack() {
+  if (saveTimer) {
+    window.clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  await flushSave();
+  void router.push('/');
+}
+
+function isCurrentChapter(item: ReaderTocItem): boolean {
+  if (isPdf.value) {
+    const page = location.value?.page;
+    if (!page) return false;
+    let active: ReaderTocItem | null = null;
+    for (const entry of toc.value) {
+      if (typeof entry.page === 'number' && entry.page <= page) active = entry;
+    }
+    return active?.id === item.id;
+  }
+  const current = location.value?.href ?? '';
+  const currentPath = current.split('#')[0];
+  const target = item.href.split('#')[0];
+  return currentPath === target || currentPath.endsWith(`/${target}`);
+}
+
+function handlePageHide() {
+  void flushSave();
+}

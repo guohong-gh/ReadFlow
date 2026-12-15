@@ -1,0 +1,26 @@
+import { chromium } from 'playwright';
+
+const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
+const page = browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes('localhost:1420'));
+const errors = [];
+page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+page.on('pageerror', (e) => errors.push(String(e)));
+await page.goto('http://localhost:1420/notes');
+await page.waitForTimeout(800);
+console.log('notes', await page.locator('.note-card').count());
+const card = page.locator('.note-card', { hasText: 'AI 回答' }).first();
+await card.locator('button[aria-label="编辑笔记"]').click();
+await page.waitForTimeout(400);
+await page.locator('.note-field input').first().fill('AI 回答 · 已编辑');
+await page.locator('.note-textarea').fill((await page.locator('.note-textarea').inputValue()) + '\n\n补充：用户自己的理解。');
+await page.click('.modal-foot button:has-text("保存修改")');
+await page.waitForTimeout(800);
+console.log('edited card', (await page.locator('.note-card', { hasText: 'AI 回答 · 已编辑' }).first().innerText()).replace(/\n/g, ' | '));
+await page.locator('.note-card', { hasText: 'AI 回答 · 已编辑' }).first().locator('button[aria-label="删除笔记"]').click();
+await page.waitForTimeout(300);
+console.log('confirm', await page.locator('.modal').innerText().catch(() => 'none'));
+await page.click('.modal-foot button:has-text("删除笔记")');
+await page.waitForTimeout(700);
+console.log('notes after delete', await page.locator('.note-card').count());
+console.log('errors', errors);
+await browser.close();

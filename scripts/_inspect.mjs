@@ -1,0 +1,41 @@
+import { chromium } from 'playwright';
+const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
+const page = browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes('1420'));
+if (!page) throw new Error('no page');
+const errors = [];
+page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+page.on('pageerror', (e) => errors.push(String(e)));
+if (page.url().includes('/read/')) {
+  await page.click('[aria-label="返回书架"]');
+  await page.waitForTimeout(900);
+}
+await page.click('.book-card:has-text("ReadFlow Markdown 样本")');
+await page.waitForTimeout(400);
+await page.click('.detail-read-btn');
+await page.waitForSelector('.reader-viewport.is-ready', { timeout: 30000 });
+await page.waitForTimeout(900);
+const info = await page.evaluate(() => {
+  const p = document.querySelector('.text-content p');
+  if (!p) return null;
+  const first = p.firstChild;
+  const strong = p.querySelector('strong')?.firstChild;
+  if (!first || !strong) return { html: p.innerHTML };
+  const range = document.createRange();
+  range.setStart(first, 0);
+  range.setEnd(strong, Math.min(8, strong.textContent?.length ?? 0));
+  const sel = window.getSelection();
+  sel?.removeAllRanges();
+  sel?.addRange(range);
+  p.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+  return { text: sel?.toString(), html: p.innerHTML };
+});
+console.log('selection', info);
+await page.waitForTimeout(500);
+console.log('menu', await page.locator('.reader-selection-menu').count());
+await page.click('.reader-color-dot.is-purple');
+await page.waitForTimeout(600);
+const after = await page.locator('.text-content p').first().evaluate((p) => ({ text: p.innerText, html: p.innerHTML, marks: p.querySelectorAll('mark.reader-hl').length }));
+console.log('after', after);
+await page.screenshot({ path: 'F:/vibeCoding/ReadFlow/artifacts/phase5/md-highlight.png' });
+await browser.close();
+console.log('ERRORS', errors);

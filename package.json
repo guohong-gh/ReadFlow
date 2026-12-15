@@ -1,0 +1,39 @@
+{
+  "name": "readflow",
+  "private": true,
+  "version": "0.9.3",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/copy-pdf-assets.mjs && vite",
+    "build": "node scripts/copy-pdf-assets.mjs && vue-tsc --noEmit && vite build",
+    "typecheck": "vue-tsc --noEmit",
+    "sync:pdfjs": "node scripts/copy-pdf-assets.mjs",
+    "preview": "vite preview",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-opener": "^2.7.3",
+    "@tauri-apps/plugin-sql": "^2.7.0",
+    "@tauri-apps/plugin-store": "^2.5.1",
+    "epubjs": "^0.3.93",
+    "lucide-vue-next": "^1.0.0",
+    "markdown-it": "15.0.3",
+    "pdfjs-dist": "^6.5.438",
+    "pinia": "^4.1.0",
+    "vue": "^3.5.47",
+    "vue-router": "^5.7.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^26.6.12",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "playwright": "^1.66.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.2",
+    "vue-tsc": "^3.4.1"
+  }
+}

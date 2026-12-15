@@ -1,0 +1,24 @@
+# dependencies & builds
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+
+# local data / artifacts
+*.log
+*.db
+*.db-wal
+*.db-shm
+backups/
+spikes/
+release/
+artifacts/
+
+# secrets
+.env
+.env.*
+*.pem
+
+# os / editor
+.DS_Store
+Thumbs.db
