@@ -46,7 +46,7 @@
 - `pnpm test:e2e e2e-phase1.mjs`：39/39；校验 `readflow.log` 存在且不含测试 Key；PDF 封面经范围读取生成。
 - `pnpm test:e2e e2e-phase3.mjs`：49/49。
 - `pnpm test:e2e e2e-phase4.mjs`：57/57。
-- `pnpm test:e2e e2e-phase5.mjs`：95/95。
+- `pnpm test:e2e e2e-phase5.mjs`：95/95；另将 PDF 首段临时降至 16KB，强制 66KB 样本走 `book_read_range`，PDF 打开、文本选择、标注与重开全部通过，随后恢复 2MB 首段。
 - `pnpm test:e2e e2e-phase6.mjs`：54/54；使用内存 keyring，真实库未变化。
 - 真实库核对：5 books、0 annotations、0 notes、2 AI 会话、3 AI 消息、5 reading_progress，E2E 后未变化；`reading_sessions` 由迁移 v2 删除，隔离库已验证，真实库在下次启动时迁移。
 - `pnpm audit --registry=https://registry.npmjs.org --prod`：通过，无已知漏洞；`@xmldom/xmldom` 已 override 到 0.8.15。
