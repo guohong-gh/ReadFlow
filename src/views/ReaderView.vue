@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   ArrowLeft,
@@ -28,14 +28,8 @@ import type {
   ReaderTocItem,
 } from '@/types';
 import type { ReaderEngine } from '@/engines/reader';
-import { openEpub } from '@/engines/epub';
-import { openPdf, PDF_MAX_ZOOM, PDF_MIN_ZOOM } from '@/engines/pdf';
-import { openMarkdown, openTxt } from '@/engines/text';
-import { getBook } from '@/database/repositories/books';
+import { PDF_MAX_ZOOM, PDF_MIN_ZOOM } from '@/engines/pdf';
 import { getNote } from '@/database/repositories/notes';
-import { readBookBytes, readBookText, type TextContent } from '@/services/bookFiles';
-import { markBookOpened, loadReadingProgress } from '@/services/readingService';
-import { loadAnnotations } from '@/services/annotationService';
 import { useLibraryStore } from '@/stores/library';
 import { useUiStore } from '@/stores/ui';
 import { MIN_FONT, MAX_FONT, useReaderAppearance } from '@/composables/useReaderAppearance';
@@ -43,16 +37,11 @@ import { useReaderProgress } from '@/composables/useReaderProgress';
 import { useReaderNotes } from '@/composables/useReaderNotes';
 import { useReaderAnnotations, locatorTarget } from '@/composables/useReaderAnnotations';
 import { useReaderAiSession } from '@/composables/useReaderAiSession';
-import { errorMessage as messageOf } from '@/utils/error';
+import { useReaderEngine, type ReaderError } from '@/composables/useReaderEngine';
 import BaseModal from '@/components/BaseModal.vue';
 import ReaderAnnotationsPanel from '@/components/ReaderAnnotationsPanel.vue';
 import AiPanel from '@/components/AiPanel.vue';
 import NoteEditorModal from '@/components/NoteEditorModal.vue';
-
-interface ReaderError {
-  title: string;
-  message: string;
-}
 
 const route = useRoute();
 const router = useRouter();
@@ -84,11 +73,10 @@ const HIGHLIGHT_COLORS: Array<{ key: HighlightColor; label: string }> = [
 ];
 
 const CHAPTER_LABEL = '正文';
-const previousTitle = document.title;
 
 const isPdf = computed(() => book.value?.format === 'pdf');
 const isText = computed(() => book.value?.format === 'txt' || book.value?.format === 'markdown');
-let engine: ReaderEngine | null = null;
+const engine = shallowRef<ReaderEngine | null>(null);
 
 const {
   fontSize,
@@ -106,7 +94,7 @@ const {
   chooseLineHeight,
   chooseTheme,
 } = useReaderAppearance({
-  engine: () => engine,
+  engine: () => engine.value,
   isPdf,
   isText,
   cfi: () => location.value?.cfi,
@@ -142,11 +130,11 @@ const {
   remove: deleteAnnotationAction,
 } = useReaderAnnotations({
   book: () => book.value,
-  engine: () => engine,
+  engine: () => engine.value,
   selection: () => selection.value,
   pointLocator,
   clearSelection: () => {
-    engine?.clearSelection?.();
+    engine.value?.clearSelection?.();
     selection.value = null;
   },
   closePanels: (restoreFocus = true) => closePanels(restoreFocus),
@@ -181,7 +169,7 @@ const {
   setAnnotations,
   applyAnnotationsToEngine,
   clearSelection: () => {
-    engine?.clearSelection?.();
+    engine.value?.clearSelection?.();
     selection.value = null;
   },
 });
@@ -206,10 +194,36 @@ const {
     notesOpen.value = false;
   },
   clearSelection: () => {
-    engine?.clearSelection?.();
+    engine.value?.clearSelection?.();
     selection.value = null;
   },
   openNoteDoc,
+});
+
+const { loadReader, destroy: destroyReader } = useReaderEngine({
+  bookId: () => bookId.value,
+  book,
+  viewer,
+  engine,
+  loading,
+  engineReady,
+  error,
+  toc,
+  location,
+  pdfScanned,
+  selection,
+  pdfZoom: () => pdfZoom.value,
+  readerStyle: () => readerStyle.value,
+  readReaderSettings,
+  resetProgress: reset,
+  scheduleSave,
+  resetAnnotations,
+  setAnnotations,
+  applyAnnotations: applyAnnotationsToEngine,
+  openAnnotationById,
+  handleHover: handleAnnotationHover,
+  handleKey,
+  applyNoteTarget,
 });
 
 const percent = computed(() => Math.round((location.value?.percent ?? 0) * 100));
@@ -233,37 +247,6 @@ const selectionMenuStyle = computed<Record<string, string>>(() => {
   const top = Math.min(viewportHeight - 70, Math.max(64, preferredTop));
   return { left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, width: `${width}px` };
 });
-
-let unsubscribeLocation: (() => void) | null = null;
-let unsubscribeKey: (() => void) | null = null;
-let unsubscribeSelection: (() => void) | null = null;
-let unsubscribeAnnotation: (() => void) | null = null;
-let unsubscribeHover: (() => void) | null = null;
-let resizeObserver: ResizeObserver | null = null;
-let resizeFrame = 0;
-let unmounted = false;
-
-function errorOf(err: unknown): ReaderError {
-  const code = (err as { code?: string } | null)?.code;
-  const message = messageOf(err);
-  if (code === 'FILE_MISSING' || /不存在|missing/i.test(message)) {
-    return { title: '文件缺失', message: '原始电子书文件已被移动或删除，请回到书架重新定位后再阅读。' };
-  }
-  if (code === 'UNSUPPORTED_FORMAT') {
-    return { title: '格式不支持', message: '当前仅接入 EPUB、PDF、TXT 和 Markdown 阅读器，其他格式会在后续阶段开放。' };
-  }
-  const formatLabel = book.value ? { epub: 'EPUB', pdf: 'PDF', txt: 'TXT', markdown: 'Markdown' }[book.value.format] : '电子书';
-  return { title: '无法打开这本书', message: `请确认文件完整且为有效 ${formatLabel}。${message}` };
-}
-
-function handleLocation(next: ReaderLocation) {
-  location.value = next;
-  scheduleSave(next);
-}
-
-function handleSelection(next: ReaderSelection | null) {
-  selection.value = next;
-}
 
 async function applyNoteTarget(targetEngine: ReaderEngine) {
   const raw = route.query.note;
@@ -314,147 +297,6 @@ function handleKey(event: KeyboardEvent) {
   }
 }
 
-function attachResize() {
-  resizeObserver?.disconnect();
-  if (!viewer.value) return;
-  resizeObserver = new ResizeObserver(() => {
-    if (resizeFrame) cancelAnimationFrame(resizeFrame);
-    resizeFrame = requestAnimationFrame(() => {
-      resizeFrame = 0;
-      if (!engine || !viewer.value) return;
-      engine.resize(viewer.value.clientWidth, viewer.value.clientHeight);
-    });
-  });
-  resizeObserver.observe(viewer.value);
-}
-
-async function loadReader() {
-  loading.value = true;
-  error.value = null;
-  engineReady.value = false;
-  pdfScanned.value = false;
-  location.value = null;
-  toc.value = [];
-  resetAnnotations();
-  selection.value = null;
-  reset();
-
-  try {
-    const record = await getBook(bookId.value);
-    if (!record) throw { code: 'BOOK_NOT_FOUND', message: '书籍记录不存在' };
-    book.value = record;
-    document.title = `${record.title} · ReadFlow`;
-
-    if (
-      record.format !== 'epub' &&
-      record.format !== 'pdf' &&
-      record.format !== 'txt' &&
-      record.format !== 'markdown'
-    ) {
-      throw { code: 'UNSUPPORTED_FORMAT', message: '暂不支持该格式' };
-    }
-    if (record.missing) {
-      throw { code: 'FILE_MISSING', message: '文件缺失' };
-    }
-
-    const progressPromise = loadReadingProgress(record.id);
-    const annotationsPromise = loadAnnotations(record.id);
-    const contentPromise: Promise<ArrayBuffer | TextContent> =
-      record.format === 'txt' || record.format === 'markdown'
-        ? readBookText(record.filePath)
-        : readBookBytes(record.filePath);
-    await readReaderSettings();
-    const [content, progress, savedAnnotations] = await Promise.all([
-      contentPromise,
-      progressPromise,
-      annotationsPromise,
-    ]);
-
-    const opened = await markBookOpened(record);
-    if (unmounted) return;
-    book.value = opened;
-    library.updateLocal(opened.id, {
-      status: opened.status,
-      lastOpenedAt: opened.lastOpenedAt,
-      updatedAt: opened.updatedAt,
-    });
-
-    await nextTick();
-    if (!viewer.value) throw new Error('阅读区域尚未就绪');
-
-    let openedReader: Awaited<ReturnType<typeof openEpub>>;
-    if (opened.format === 'pdf') {
-      openedReader = await openPdf({
-        data: content as ArrayBuffer,
-        container: viewer.value,
-        initialLocator: progress?.locator ?? null,
-        initialZoom: pdfZoom.value,
-      });
-    } else if (opened.format === 'epub') {
-      openedReader = await openEpub({
-        data: content as ArrayBuffer,
-        container: viewer.value,
-        style: readerStyle.value,
-        initialLocator: progress?.locator ?? null,
-      });
-    } else {
-      const text = (content as TextContent).text;
-      openedReader =
-        opened.format === 'markdown'
-          ? await openMarkdown({
-              text,
-              container: viewer.value,
-              style: readerStyle.value,
-              initialLocator: progress?.locator ?? null,
-            })
-          : await openTxt({
-              text,
-              container: viewer.value,
-              style: readerStyle.value,
-              initialLocator: progress?.locator ?? null,
-            });
-    }
-    if (unmounted) {
-      await openedReader.engine.destroy();
-      return;
-    }
-
-    engine = openedReader.engine;
-    toc.value = openedReader.engine.toc;
-    setAnnotations(savedAnnotations);
-    unsubscribeLocation = openedReader.engine.onLocation(handleLocation);
-    unsubscribeKey = openedReader.engine.onKey(handleKey);
-    unsubscribeSelection = openedReader.engine.onSelection?.(handleSelection) ?? null;
-    unsubscribeAnnotation = openedReader.engine.onAnnotationClick?.(openAnnotationById) ?? null;
-    unsubscribeHover = openedReader.engine.onAnnotationHover?.(handleAnnotationHover) ?? null;
-    await openedReader.render();
-    if (unmounted) return;
-
-    applyAnnotationsToEngine();
-    engineReady.value = true;
-    loading.value = false;
-    if (opened.format === 'pdf' && engine.hasText) {
-      const current = engine;
-      const inspectText = engine.hasText.bind(engine);
-      void inspectText()
-        .then((hasText) => {
-          if (engine === current) pdfScanned.value = !hasText;
-        })
-        .catch(() => {
-          /* 文本层探测失败时不误报扫描版。 */
-        });
-    }
-    attachResize();
-    await nextTick();
-    if (viewer.value) engine.resize(viewer.value.clientWidth, viewer.value.clientHeight);
-    await applyNoteTarget(engine);
-  } catch (err) {
-    if (unmounted) return;
-    loading.value = false;
-    error.value = errorOf(err);
-  }
-}
-
 function closePanels(restoreFocus = true) {
   const wasOpen = tocOpen.value || styleOpen.value || notesOpen.value || aiOpen.value;
   tocOpen.value = false;
@@ -493,10 +335,10 @@ function openPanel(panel: 'toc' | 'style' | 'notes', event: MouseEvent) {
 }
 
 async function nextPage() {
-  if (!engine || navBusy.value) return;
+  if (!engine.value || navBusy.value) return;
   navBusy.value = true;
   try {
-    await engine.next();
+    await engine.value.next();
   } catch {
     /* 已到书末 */
   } finally {
@@ -505,10 +347,10 @@ async function nextPage() {
 }
 
 async function prevPage() {
-  if (!engine || navBusy.value) return;
+  if (!engine.value || navBusy.value) return;
   navBusy.value = true;
   try {
-    await engine.prev();
+    await engine.value.prev();
   } catch {
     /* 已到书首 */
   } finally {
@@ -517,10 +359,10 @@ async function prevPage() {
 }
 
 async function goToChapter(item: ReaderTocItem) {
-  if (!engine) return;
+  if (!engine.value) return;
   closePanels(false);
   try {
-    await engine.display(item.href);
+    await engine.value.display(item.href);
   } catch {
     ui.toast('无法跳转到该章节', 'error');
   }
@@ -564,30 +406,13 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  unmounted = true;
-  document.title = previousTitle;
   window.removeEventListener('keydown', handleKey);
   window.removeEventListener('beforeunload', handlePageHide);
   window.removeEventListener('pagehide', handlePageHide);
   document.removeEventListener('visibilitychange', handleVisibility);
   dispose();
-  resizeObserver?.disconnect();
-  if (resizeFrame) cancelAnimationFrame(resizeFrame);
   void flushSave();
-  unsubscribeLocation?.();
-  unsubscribeKey?.();
-  unsubscribeSelection?.();
-  unsubscribeAnnotation?.();
-  unsubscribeHover?.();
-  unsubscribeLocation = null;
-  unsubscribeKey = null;
-  unsubscribeSelection = null;
-  unsubscribeAnnotation = null;
-  unsubscribeHover = null;
-  if (engine) {
-    void engine.destroy();
-    engine = null;
-  }
+  destroyReader();
 });
 </script>
 

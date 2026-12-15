@@ -15,7 +15,7 @@
 | 删除一致性 | 书籍及子表删除改为 Rust 单事务，失败回滚；笔记保留并写入书名快照 | `src-tauri/src/db_ops.rs`，2 个 Rust 测试 |
 | 错误显示 | 统一 `errorMessage()`，对象错误不再显示 `[object Object]` | 设置页“仅测试连接”前后对比；`src/utils/error.ts` |
 | 路由拆分 | 除书架外全部路由懒加载 | 主 JS 662.52 kB → 534.63 kB；gzip 209.55 → 170.76 kB |
-| ReaderView 拆分 | 抽出外观、进度、笔记、标注、AI 会话五个 composable | 1,329 行 → 944 行；phase5 95/95、phase6 54/54 |
+| ReaderView 拆分 | 抽出外观、进度、笔记、标注、AI 会话、引擎生命周期六个 composable | 1,329 行 → 769 行；phase1 36/36、phase4 57/57、phase5 95/95、phase6 54/54 |
 | 样式拆分 | 4,650 行 `main.css` 拆为 14 个分区文件，导入顺序固定 | CSS 产物哈希与拆分前一致：`index-Bh-u5qyQ.css`，90.19 kB |
 | 书架文件检查 | `file_stat` 并发上限 8；缺失标记改为分组批量 UPDATE | `src/utils/async.ts`、`libraryService.ts`、`books.ts` |
 | 大文件阻塞 | `book_inspect`、`book_read_file`、`book_read_text` 移入阻塞线程池 | `src-tauri/src/books.rs` |
@@ -26,7 +26,7 @@
 
 | 优先级 | 问题 | 影响 | 建议 |
 | --- | --- | --- | --- |
-| P1 | `ReaderView.vue` 仍有 944 行，加载/引擎生命周期、目录与面板协调、PDF 扫描仍耦合 | 修改阅读器时回归面大 | 下一步抽 `useReaderEngine` 或 `useReaderPanels`，保持现有 E2E 行为 |
+| P1 | `ReaderView.vue` 仍有 769 行，目录/面板协调、键盘导航、阅读页 UI 仍集中 | 修改阅读器时回归面大 | 下一步抽 `useReaderPanels`，再评估模板组件化 |
 | P1 | 单文件上限 512 MB，整文件一次读入并跨 IPC 复制 | 超大 PDF 可能内存峰值过高 | 评估 range/流式读取；短期降低上限并在界面说明 |
 | P1 | 无持久化日志（KI-09） | 用户问题难以定位 | 结构化日志落盘 + 脱敏 + 滚动清理 |
 | P2 | CSP 保留 `script-src 'unsafe-inline'`（KI-05a） | XSS 防护非最严格 | 评估 nonce/hash；书籍 iframe 已 `script-src 'none'` |
@@ -41,7 +41,7 @@
 - `pnpm check`：通过（ESLint `--max-warnings=0`、vue-tsc、cargo fmt、clippy `-D warnings`）。
 - `pnpm lint`：通过，0 error / 0 warning。
 - `cargo test --manifest-path src-tauri/Cargo.toml`：2 passed。
-- `pnpm build`：通过；主 JS 534.63 kB（gzip 170.75），ReaderView 91.24 kB（gzip 28.68），CSS 90.19 kB。
+- `pnpm build`：通过；主 JS 534.64 kB（gzip 170.76），ReaderView 92.16 kB（gzip 29.72），CSS 90.19 kB。
 - `pnpm test:e2e e2e-phase1.mjs`：36/36。
 - `pnpm test:e2e e2e-phase3.mjs`：49/49。
 - `pnpm test:e2e e2e-phase4.mjs`：57/57。
