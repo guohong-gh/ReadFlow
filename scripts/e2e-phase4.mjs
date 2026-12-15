@@ -112,18 +112,17 @@ async function selectText(needle) {
 }
 
 const createdIds = [];
+let initialCount = 0;
 
 try {
   await page.waitForFunction(() => Boolean(window.__readflowDev), null, { timeout: 15000 });
   await ensureShelf();
   let books = await dev(() => window.__readflowDev.list());
+  initialCount = books.length;
   for (const sample of samplePaths) {
     const title = path.basename(sample).replace(/\.[^.]+$/, '');
     const existing = books.find((b) => b.title === title);
-    if (existing) {
-      createdIds.push(existing.id);
-      continue;
-    }
+    if (existing) continue;
     const imported = await dev((file) => window.__readflowDev.importPaths([file]), sample);
     check(`导入 ${title}`, imported.imported === 1, JSON.stringify(imported));
     await wait(500);
@@ -132,7 +131,12 @@ try {
     if (book) createdIds.push(book.id);
   }
   await page.waitForTimeout(700);
-  check('导入后书架包含 8 本测试书', (await dev(() => window.__readflowDev.list())).length === 8);
+  const importedTitles = new Set(samplePaths.map((sample) => path.basename(sample).replace(/\.[^.]+$/, '')));
+  check(
+    '全部文本样书已导入',
+    books.filter((book) => importedTitles.has(book.title)).length === importedTitles.size,
+    books.map((book) => book.title).join(' | '),
+  );
 
   const list = await dev(() => window.__readflowDev.list());
   const txt = list.find((b) => b.title === txtTitle);
@@ -288,7 +292,7 @@ try {
     }
     await wait(600);
     const remaining = await dev(() => window.__readflowDev.list());
-    check('清理文本测试书后恢复 5 本', remaining.length === 5, `remaining=${remaining.length}`);
+    check('清理文本测试书后恢复原书架', remaining.length === initialCount, `remaining=${remaining.length} initial=${initialCount}`);
   } catch (err) {
     check('清理文本测试书', false, String(err));
   }

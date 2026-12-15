@@ -281,17 +281,6 @@ try {
   await wait(700);
   check('最近阅读出现 PDF', (await page.locator('.view').innerText()).includes(pdf.title));
 
-  const txt = (await dev(() => window.__readflowDev.list())).find((b) => b.format === 'txt');
-  if (txt) {
-    await page.goto(`http://localhost:1420/read/${txt.id}`);
-    await page.waitForSelector('.text-scroll', { timeout: 15000 }).catch(() => {});
-    check('TXT 已由文本阅读器打开', (await page.locator('.text-scroll').count()) > 0);
-    await page.click('[aria-label="返回书架"]');
-    await wait(800);
-  } else {
-    check('TXT 已由文本阅读器打开', false, '没有 TXT 书籍');
-  }
-
   check('PDF 阅读流程无控制台错误', consoleErrors.length === 0, consoleErrors.join(' | '));
 } catch (err) {
   check('E2E 执行完成', false, String(err));
