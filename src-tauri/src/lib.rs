@@ -4,6 +4,7 @@ mod books;
 mod db;
 mod db_ops;
 mod error;
+mod secrets;
 
 use tauri::Manager;
 use tauri_plugin_sql::{Migration, MigrationKind};

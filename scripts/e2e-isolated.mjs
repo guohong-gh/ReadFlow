@@ -46,8 +46,8 @@ if (!DEV_SCRIPT_PATTERN.test(target) && !DEV_SCRIPTS.has(target)) {
   process.exit(2);
 }
 if (target === 'e2e-phase6.mjs') {
-  console.error('e2e-phase6.mjs 会写入真实 Windows 凭据管理器，未纳入隔离入口；请先确认 Key 影响再手动运行。');
-  process.exit(2);
+  // 开发进程已设置 READFLOW_KEYRING_MEMORY=1，凭据只存在进程内存中。
+  console.log('[e2e] AI 凭据使用内存后端，不读写真实 Windows 凭据管理器。');
 }
 
 const scriptPath = path.join(SCRIPT_DIR, target);
@@ -93,10 +93,32 @@ function killTree(child) {
   }
 }
 
+function killDevApp() {
+  if (process.platform !== 'win32') return;
+  const exe = path.join(ROOT, 'src-tauri', 'target', 'debug', 'readflow.exe');
+  const escaped = exe.replace(/'/g, "''");
+  const powershell = path.join(
+    process.env.SystemRoot ?? 'C:\\Windows',
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe',
+  );
+  spawnSync(
+    powershell,
+    [
+      '-NoProfile',
+      '-Command',
+      `Get-Process readflow -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${escaped}' } | Stop-Process -Force`,
+    ],
+    { stdio: 'ignore' },
+  );
+}
+
 function removeDir(dir) {
   if (!dir) return;
   try {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
     console.log(`[e2e] 已清理隔离目录: ${dir}`);
   } catch {
     console.warn(`[e2e] 隔离目录清理失败，保留供排查: ${dir}`);
@@ -137,19 +159,34 @@ const realDbBefore = realDbPath && fs.existsSync(realDbPath) ? fs.statSync(realD
 const env = {
   ...process.env,
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}`,
+  READFLOW_KEYRING_MEMORY: '1',
+  READFLOW_E2E_IDENTIFIER: identifier,
 };
+const cargoBin = process.env.USERPROFILE ? path.join(process.env.USERPROFILE, '.cargo', 'bin') : '';
+if (cargoBin && fs.existsSync(cargoBin)) {
+  env.PATH = `${cargoBin};${env.PATH ?? env.Path ?? ''}`;
+}
 const logPath = path.join(runDir, 'app.log');
 const logStream = fs.createWriteStream(logPath, { flags: 'a' });
-const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+const pnpmCli = process.env.npm_execpath;
+const usePnpmCli = Boolean(pnpmCli && fs.existsSync(pnpmCli));
+const pnpmBinDir = usePnpmCli ? path.resolve(path.dirname(pnpmCli), '..', '..', '..') : '';
+if (pnpmBinDir && fs.existsSync(pnpmBinDir)) {
+  env.PATH = `${pnpmBinDir};${env.PATH ?? env.Path ?? ''}`;
+}
+const appCommand = usePnpmCli ? process.execPath : process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+const appArgs = usePnpmCli
+  ? [pnpmCli, 'tauri', 'dev', '--no-watch', '--config', configPath]
+  : ['tauri', 'dev', '--no-watch', '--config', configPath];
 
 console.log(`[e2e] 独立 identifier: ${identifier}`);
 console.log(`[e2e] 隔离应用数据: ${appDataDir || '(unknown)'}`);
 console.log(`[e2e] 启动开发版，日志: ${logPath}`);
 
-const app = spawn(pnpm, ['tauri', 'dev', '--no-watch', '--config', configPath], {
+const app = spawn(appCommand, appArgs, {
   cwd: ROOT,
   env,
-  shell: process.platform === 'win32',
+  shell: !usePnpmCli && process.platform === 'win32',
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 app.stdout.pipe(logStream);
@@ -203,8 +240,9 @@ try {
   exitCode = 1;
 } finally {
   killTree(app);
+  killDevApp();
   logStream.end();
-  await sleep(1500);
+  await sleep(3000);
   removeDir(appDataDir);
   removeDir(localAppDataDir);
   if (realDbChanged()) {

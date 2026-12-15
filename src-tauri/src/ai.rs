@@ -9,6 +9,8 @@ use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
+use crate::secrets;
+
 const KEYRING_SERVICE: &str = "com.readflow";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
@@ -218,20 +220,11 @@ fn chat_url(base_url: &str) -> String {
     }
 }
 
-fn keyring_error(err: keyring::Error) -> AiError {
-    AiError::new("AI_KEYRING_ERROR", "读取系统凭据失败", false).with_detail(err.to_string())
-}
-
 fn key_for_provider(provider_id: &str) -> Result<Option<String>, AiError> {
     let account = key_account(&validate_provider_id(provider_id)?);
-    let entry = keyring::Entry::new(KEYRING_SERVICE, &account).map_err(|err| {
-        AiError::new("AI_KEYRING_ERROR", "打开系统凭据失败", false).with_detail(err.to_string())
-    })?;
-    match entry.get_password() {
-        Ok(value) => Ok(Some(value)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(err) => Err(keyring_error(err)),
-    }
+    secrets::get(KEYRING_SERVICE, &account).map_err(|detail| {
+        AiError::new("AI_KEYRING_ERROR", "读取系统凭据失败", false).with_detail(detail)
+    })
 }
 
 fn map_send_error(err: reqwest::Error) -> AiError {
@@ -517,26 +510,19 @@ pub fn secret_set(provider_id: String, value: String) -> Result<(), AiError> {
     if value.len() > 4096 {
         return Err(AiError::new("AI_INVALID_KEY", "API Key 过长", false));
     }
-    let entry =
-        keyring::Entry::new(KEYRING_SERVICE, &key_account(&provider_id)).map_err(|err| {
-            AiError::new("AI_KEYRING_ERROR", "打开系统凭据失败", false).with_detail(err.to_string())
-        })?;
-    entry.set_password(value).map_err(|err| {
-        AiError::new("AI_KEYRING_ERROR", "保存 API Key 失败", false).with_detail(err.to_string())
+    let account = key_account(&provider_id);
+    secrets::set(KEYRING_SERVICE, &account, value).map_err(|detail| {
+        AiError::new("AI_KEYRING_ERROR", "保存 API Key 失败", false).with_detail(detail)
     })
 }
 
 #[tauri::command]
 pub fn secret_delete(provider_id: String) -> Result<(), AiError> {
     let provider_id = validate_provider_id(&provider_id)?;
-    let entry =
-        keyring::Entry::new(KEYRING_SERVICE, &key_account(&provider_id)).map_err(|err| {
-            AiError::new("AI_KEYRING_ERROR", "打开系统凭据失败", false).with_detail(err.to_string())
-        })?;
-    match entry.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(err) => Err(keyring_error(err)),
-    }
+    let account = key_account(&provider_id);
+    secrets::delete(KEYRING_SERVICE, &account).map_err(|detail| {
+        AiError::new("AI_KEYRING_ERROR", "删除 API Key 失败", false).with_detail(detail)
+    })
 }
 
 #[tauri::command]
