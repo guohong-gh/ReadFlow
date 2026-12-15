@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   ArrowLeft,
@@ -37,6 +37,7 @@ import { useReaderProgress } from '@/composables/useReaderProgress';
 import { useReaderNotes } from '@/composables/useReaderNotes';
 import { useReaderAnnotations, locatorTarget } from '@/composables/useReaderAnnotations';
 import { useReaderAiSession } from '@/composables/useReaderAiSession';
+import { useReaderPanels } from '@/composables/useReaderPanels';
 import { useReaderEngine, type ReaderError } from '@/composables/useReaderEngine';
 import BaseModal from '@/components/BaseModal.vue';
 import ReaderAnnotationsPanel from '@/components/ReaderAnnotationsPanel.vue';
@@ -56,13 +57,9 @@ const engineReady = ref(false);
 const error = ref<ReaderError | null>(null);
 const toc = ref<ReaderTocItem[]>([]);
 const location = ref<ReaderLocation | null>(null);
-const tocOpen = ref(false);
-const styleOpen = ref(false);
-const notesOpen = ref(false);
 const selection = ref<ReaderSelection | null>(null);
 const navBusy = ref(false);
 const pdfScanned = ref(false);
-const previouslyFocused = ref<HTMLElement | null>(null);
 
 const HIGHLIGHT_COLORS: Array<{ key: HighlightColor; label: string }> = [
   { key: 'yellow', label: '黄色高亮' },
@@ -108,6 +105,15 @@ const { scheduleSave, flushSave, startSaveHeartbeat, handleVisibility, reset, di
   });
 
 const chapterLabel = computed(() => location.value?.chapterTitle || CHAPTER_LABEL);
+
+let aiSession: ReturnType<typeof useReaderAiSession> | undefined;
+const { tocOpen, styleOpen, notesOpen, closePanels, closeOtherPanels, openPanel } =
+  useReaderPanels({
+    isAiOpen: () => aiSession?.aiOpen.value ?? false,
+    closeAi: async () => {
+      await aiSession?.closeAiPanel();
+    },
+  });
 
 let openNoteEditorFn: (annotation: Annotation) => void = () => {};
 const {
@@ -175,30 +181,20 @@ const {
 });
 openNoteEditorFn = openNoteEditor;
 
-const {
-  aiOpen,
-  aiSelection,
-  aiRequest,
-  aiPanelRef,
-  openAiPanel,
-  closeAiPanel,
-  openAiNoteDoc,
-} = useReaderAiSession({
+const ai = useReaderAiSession({
   book: () => book.value,
   selection: () => selection.value,
   chapterLabel: () => chapterLabel.value,
-  closePanels: (restoreFocus = true) => closePanels(restoreFocus),
-  closeOtherPanels: () => {
-    tocOpen.value = false;
-    styleOpen.value = false;
-    notesOpen.value = false;
-  },
+  closePanels,
+  closeOtherPanels,
   clearSelection: () => {
     engine.value?.clearSelection?.();
     selection.value = null;
   },
   openNoteDoc,
 });
+const { aiOpen, aiSelection, aiRequest, aiPanelRef, openAiPanel, closeAiPanel, openAiNoteDoc } = ai;
+aiSession = ai;
 
 const { loadReader, destroy: destroyReader } = useReaderEngine({
   bookId: () => bookId.value,
@@ -295,43 +291,6 @@ function handleKey(event: KeyboardEvent) {
     event.preventDefault();
     void prevPage();
   }
-}
-
-function closePanels(restoreFocus = true) {
-  const wasOpen = tocOpen.value || styleOpen.value || notesOpen.value || aiOpen.value;
-  tocOpen.value = false;
-  styleOpen.value = false;
-  notesOpen.value = false;
-  if (aiOpen.value) {
-    void closeAiPanel().then(() => {
-      if (wasOpen && restoreFocus) {
-        const target = previouslyFocused.value;
-        void nextTick(() => target?.focus());
-      }
-    });
-    return;
-  }
-  if (wasOpen && restoreFocus) {
-    const target = previouslyFocused.value;
-    void nextTick(() => target?.focus());
-  }
-}
-
-function openPanel(panel: 'toc' | 'style' | 'notes', event: MouseEvent) {
-  previouslyFocused.value = event.currentTarget as HTMLElement;
-  if (aiOpen.value) {
-    void closePanels(false);
-  }
-  const nextToc = panel === 'toc';
-  const nextStyle = panel === 'style';
-  const nextNotes = panel === 'notes';
-  const wasOpen =
-    (nextToc && tocOpen.value) ||
-    (nextStyle && styleOpen.value) ||
-    (nextNotes && notesOpen.value);
-  tocOpen.value = wasOpen ? false : nextToc;
-  styleOpen.value = wasOpen ? false : nextStyle;
-  notesOpen.value = wasOpen ? false : nextNotes;
 }
 
 async function nextPage() {
