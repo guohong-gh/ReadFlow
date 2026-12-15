@@ -133,9 +133,7 @@ fn modified_ms(meta: &fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
-#[tauri::command]
-pub fn book_inspect(path: String) -> Result<InspectResult, AppError> {
-    let path = PathBuf::from(&path);
+fn inspect_blocking(path: PathBuf) -> Result<InspectResult, AppError> {
     if !path.is_file() {
         return Err(AppError::new("FILE_MISSING", "文件不存在或不是文件"));
     }
@@ -161,8 +159,14 @@ pub fn book_inspect(path: String) -> Result<InspectResult, AppError> {
 }
 
 #[tauri::command]
-pub fn book_read_file(path: String) -> Result<tauri::ipc::Response, AppError> {
-    let path = PathBuf::from(&path);
+pub async fn book_inspect(path: String) -> Result<InspectResult, AppError> {
+    // 全文件 SHA-256 可能很慢，放到阻塞线程池，避免卡住界面。
+    tauri::async_runtime::spawn_blocking(move || inspect_blocking(PathBuf::from(path)))
+        .await
+        .map_err(|err| AppError::new("BOOK_INSPECT", format!("文件检查任务失败：{err}")))?
+}
+
+fn read_file_blocking(path: PathBuf) -> Result<tauri::ipc::Response, AppError> {
     let meta = fs::metadata(&path).map_err(|_| AppError::new("FILE_MISSING", "文件不存在"))?;
     if meta.len() > MAX_READ_BYTES {
         return Err(AppError::new(
@@ -175,8 +179,17 @@ pub fn book_read_file(path: String) -> Result<tauri::ipc::Response, AppError> {
 }
 
 #[tauri::command]
-pub fn book_read_text(path: String) -> Result<TextContent, AppError> {
-    read_text_file(&PathBuf::from(&path))
+pub async fn book_read_file(path: String) -> Result<tauri::ipc::Response, AppError> {
+    tauri::async_runtime::spawn_blocking(move || read_file_blocking(PathBuf::from(path)))
+        .await
+        .map_err(|err| AppError::new("BOOK_READ", format!("文件读取任务失败：{err}")))?
+}
+
+#[tauri::command]
+pub async fn book_read_text(path: String) -> Result<TextContent, AppError> {
+    tauri::async_runtime::spawn_blocking(move || read_text_file(&PathBuf::from(path)))
+        .await
+        .map_err(|err| AppError::new("BOOK_READ_TEXT", format!("文本读取任务失败：{err}")))?
 }
 
 #[tauri::command]
