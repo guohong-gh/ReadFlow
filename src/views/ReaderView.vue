@@ -26,7 +26,6 @@ import type {
   Book,
   HighlightColor,
   Locator,
-  NoteDraft,
   NoteSeed,
   ReaderAnnotationHover,
   ReaderLocation,
@@ -38,19 +37,15 @@ import { openEpub } from '@/engines/epub';
 import { openPdf, PDF_MAX_ZOOM, PDF_MIN_ZOOM } from '@/engines/pdf';
 import { openMarkdown, openTxt } from '@/engines/text';
 import { getBook } from '@/database/repositories/books';
-import { createNote, getNote } from '@/database/repositories/notes';
+import { getNote } from '@/database/repositories/notes';
 import { readBookBytes, readBookText, type TextContent } from '@/services/bookFiles';
 import { markBookOpened, loadReadingProgress } from '@/services/readingService';
-import {
-  addAnnotation,
-  editAnnotationNote,
-  loadAnnotations,
-  removeAnnotation,
-} from '@/services/annotationService';
+import { addAnnotation, loadAnnotations, removeAnnotation } from '@/services/annotationService';
 import { useLibraryStore } from '@/stores/library';
 import { useUiStore } from '@/stores/ui';
 import { MIN_FONT, MAX_FONT, useReaderAppearance } from '@/composables/useReaderAppearance';
 import { useReaderProgress } from '@/composables/useReaderProgress';
+import { useReaderNotes } from '@/composables/useReaderNotes';
 import { errorMessage as messageOf } from '@/utils/error';
 import BaseModal from '@/components/BaseModal.vue';
 import ReaderAnnotationsPanel from '@/components/ReaderAnnotationsPanel.vue';
@@ -87,15 +82,6 @@ const annotations = ref<Annotation[]>([]);
 const selection = ref<ReaderSelection | null>(null);
 const hoveredAnnotation = ref<Annotation | null>(null);
 const hoverPoint = ref({ x: 0, y: 0 });
-const noteOpen = ref(false);
-const noteDraft = ref('');
-const noteSaving = ref(false);
-const noteSource = ref<
-  { mode: 'selection'; selection: ReaderSelection } | { mode: 'annotation'; annotation: Annotation } | null
->(null);
-const noteDocOpen = ref(false);
-const noteDocSeed = ref<NoteSeed | null>(null);
-const noteDocSaving = ref(false);
 const navBusy = ref(false);
 const pdfScanned = ref(false);
 const previouslyFocused = ref<HTMLElement | null>(null);
@@ -146,6 +132,41 @@ const { scheduleSave, flushSave, startSaveHeartbeat, stopSaveHeartbeat, handleVi
   });
 
 const chapterLabel = computed(() => location.value?.chapterTitle || CHAPTER_LABEL);
+
+const {
+  noteOpen,
+  noteDraft,
+  noteSaving,
+  noteSource,
+  noteDocOpen,
+  noteDocSeed,
+  noteDocSaving,
+  noteQuote,
+  noteChapter,
+  openNoteEditor,
+  startSelectionNote,
+  closeNoteEditor,
+  openSelectionNoteDoc,
+  openAnnotationNoteDoc,
+  openNoteDoc,
+  closeNoteDoc,
+  saveNoteDoc,
+  saveNote,
+} = useReaderNotes({
+  book: () => book.value,
+  selection: () => selection.value,
+  chapterLabel: () => chapterLabel.value,
+  annotations: () => annotations.value,
+  setAnnotations: (next) => {
+    annotations.value = next;
+  },
+  applyAnnotationsToEngine: () => applyAnnotationsToEngine(),
+  clearSelection: () => {
+    engine?.clearSelection?.();
+    selection.value = null;
+  },
+});
+
 const percent = computed(() => Math.round((location.value?.percent ?? 0) * 100));
 const pageLabel = computed(() => {
   if (!isPdf.value) return '';
@@ -168,16 +189,6 @@ const selectionMenuStyle = computed<Record<string, string>>(() => {
   const preferredTop = rect ? rect.top - 54 : viewportHeight - 148;
   const top = Math.min(viewportHeight - 70, Math.max(64, preferredTop));
   return { left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, width: `${width}px` };
-});
-const noteQuote = computed(() => {
-  const source = noteSource.value;
-  if (!source) return '';
-  return source.mode === 'selection' ? source.selection.text : source.annotation.quoteText ?? '';
-});
-const noteChapter = computed(() => {
-  const source = noteSource.value;
-  if (!source) return '';
-  return source.mode === 'selection' ? source.selection.chapterTitle ?? '' : source.annotation.chapterTitle ?? '';
 });
 const hoverTypeLabel = computed(() => (hoveredAnnotation.value?.noteText ? '批注' : '高亮'));
 const hoverQuoteText = computed(() => (hoveredAnnotation.value?.quoteText ?? '').replace(/\s+/g, ' ').trim());
@@ -291,63 +302,6 @@ function openAnnotationById(id: string) {
   if (annotation) openNoteEditor(annotation);
 }
 
-function openNoteEditor(annotation: Annotation) {
-  noteSource.value = { mode: 'annotation', annotation };
-  noteDraft.value = annotation.noteText ?? '';
-  noteOpen.value = true;
-}
-
-function startSelectionNote() {
-  if (!selection.value) return;
-  noteSource.value = { mode: 'selection', selection: selection.value };
-  noteDraft.value = '';
-  noteOpen.value = true;
-}
-
-function closeNoteEditor() {
-  if (noteSaving.value) return;
-  noteOpen.value = false;
-  noteSource.value = null;
-  noteDraft.value = '';
-}
-
-function openSelectionNoteDoc() {
-  if (!book.value || !selection.value) return;
-  const source = selection.value;
-  const chapter = source.chapterTitle || chapterLabel.value || '';
-  noteDocSeed.value = {
-    bookId: book.value.id,
-    bookTitle: book.value.title,
-    chapterTitle: chapter || null,
-    title: `摘录 · ${chapter || book.value.title}`.slice(0, 120),
-    contentMd: `> 「${source.text.replace(/\s+/g, ' ').trim()}」\n\n`,
-    locator: source.locator,
-  };
-  noteDocOpen.value = true;
-  engine?.clearSelection?.();
-  selection.value = null;
-}
-
-function openAnnotationNoteDoc(annotation: Annotation) {
-  if (!book.value) return;
-  const chapter = annotation.chapterTitle || chapterLabel.value || '';
-  const quote = (annotation.quoteText ?? '').replace(/\s+/g, ' ').trim();
-  const body: string[] = [];
-  if (quote) body.push(`> 「${quote}」`);
-  if (annotation.noteText?.trim()) body.push(annotation.noteText.trim());
-  body.push('');
-  noteDocSeed.value = {
-    bookId: book.value.id,
-    bookTitle: book.value.title,
-    chapterTitle: chapter || null,
-    title: `摘录 · ${chapter || book.value.title}`.slice(0, 120),
-    contentMd: body.join('\n\n'),
-    annotationId: annotation.id,
-    locator: annotation.locator,
-  };
-  noteDocOpen.value = true;
-}
-
 async function openAiNoteDoc(seed: NoteSeed) {
   if (aiOpen.value) {
     await aiPanelRef.value?.prepareClose?.();
@@ -355,86 +309,7 @@ async function openAiNoteDoc(seed: NoteSeed) {
     aiRequest.value = null;
     aiSelection.value = null;
   }
-  noteDocSeed.value = seed;
-  noteDocOpen.value = true;
-}
-
-function closeNoteDoc() {
-  if (noteDocSaving.value) return;
-  noteDocOpen.value = false;
-  noteDocSeed.value = null;
-}
-
-async function saveNoteDoc(draft: NoteDraft) {
-  if (noteDocSaving.value) return;
-  noteDocSaving.value = true;
-  try {
-    await createNote(draft);
-    ui.toast('已保存到阅读笔记', 'success');
-    noteDocOpen.value = false;
-    noteDocSeed.value = null;
-  } catch (err) {
-    ui.toast(`笔记保存失败：${messageOf(err)}`, 'error');
-  } finally {
-    noteDocSaving.value = false;
-  }
-}
-
-async function saveNote() {
-  if (!noteSource.value || !book.value || noteSaving.value) return;
-  const value = noteDraft.value.trim();
-  if (!value && noteSource.value.mode === 'selection') {
-    ui.toast('批注内容不能为空', 'error');
-    return;
-  }
-  noteSaving.value = true;
-  try {
-    if (noteSource.value.mode === 'selection') {
-      const source = noteSource.value.selection;
-      const saved = await addAnnotation(book.value.id, {
-        type: 'note',
-        color: 'yellow',
-        locator: source.locator,
-        quoteText: source.text,
-        contextBefore: source.contextBefore ?? null,
-        contextAfter: source.contextAfter ?? null,
-        noteText: value,
-        chapterTitle: source.chapterTitle,
-      });
-      annotations.value = [saved, ...annotations.value];
-      applyAnnotationsToEngine();
-      engine?.clearSelection?.();
-      selection.value = null;
-      ui.toast('已添加批注', 'success');
-    } else {
-      const target = noteSource.value.annotation;
-      const nextType: Annotation['type'] = value
-        ? 'note'
-        : target.locator.charLength && target.locator.charLength > 0
-          ? 'highlight'
-          : target.type;
-      await editAnnotationNote(target.id, value, nextType);
-      annotations.value = annotations.value.map((item) =>
-        item.id === target.id
-          ? {
-              ...item,
-              type: nextType,
-              noteText: value || null,
-              updatedAt: new Date().toISOString(),
-            }
-          : item,
-      );
-      applyAnnotationsToEngine();
-      ui.toast(value ? '批注已更新' : '批注已清空', 'success');
-    }
-    noteOpen.value = false;
-    noteSource.value = null;
-    noteDraft.value = '';
-  } catch (err) {
-    ui.toast(`批注保存失败：${messageOf(err)}`, 'error');
-  } finally {
-    noteSaving.value = false;
-  }
+  openNoteDoc(seed);
 }
 
 async function createHighlight(color: HighlightColor) {

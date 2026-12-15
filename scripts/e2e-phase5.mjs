@@ -84,6 +84,34 @@ async function clearAllAnnotations(books) {
   }
 }
 
+await page.waitForFunction(() => Boolean(window.__readflowDev), null, { timeout: 15000 });
+const baselineSamples = [
+  { title: 'ReadFlow TXT 样本', file: 'ReadFlow TXT 样本.txt' },
+  { title: 'ReadFlow PDF 多页样本', file: 'ReadFlow PDF 多页样本.pdf' },
+  { title: 'ReadFlow 验证样书', file: 'ReadFlow 验证样书.epub' },
+  { title: 'ReadFlow Markdown 样本', file: 'ReadFlow Markdown 样本.md' },
+];
+async function ensureBaseline(sample) {
+  const list = await dev(() => window.__readflowDev.list());
+  if (list.some((book) => book.title === sample.title)) return;
+  const imported = await dev(
+    (file) => window.__readflowDev.importPaths([file]),
+    path.join(ROOT, 'testdata', sample.file),
+  );
+  check(`补齐基线 ${sample.title}`, imported.imported === 1, JSON.stringify(imported));
+  await wait(500);
+}
+for (const sample of baselineSamples) await ensureBaseline(sample);
+const seeded = await dev(() => window.__readflowDev.list());
+if (seeded.length < 5) {
+  const imported = await dev(
+    (file) => window.__readflowDev.importPaths([file]),
+    path.join(ROOT, 'testdata', 'ReadFlow PDF 样本.pdf'),
+  );
+  check('补齐第 5 本基线', imported.imported === 1, JSON.stringify(imported));
+  await wait(500);
+}
+
 const books = await dev(() => window.__readflowDev.list());
 const byTitle = (title) => books.find((book) => book.title === title);
 const txtBook = byTitle('ReadFlow TXT 样本');
@@ -398,6 +426,19 @@ await wait(900);
 check('Markdown 重开后高亮仍在', (await page.locator('.text-content p mark.reader-hl').count()) === 2);
 
 // ---------- 备份（带 1 条标注） ----------
+await ensureShelf();
+await page.click('a.nav-item[href="/settings"]');
+await wait(500);
+await page.locator('.theme-option', { hasText: '暗色' }).click();
+await wait(500);
+await page.click('a.nav-item[href="/"]');
+await wait(500);
+await page.locator((await bookSelector()), { hasText: mdBook.title }).first().click();
+await wait(450);
+await page.click('.detail-read-btn');
+await waitReader();
+await wait(900);
+
 const backupCount = await allAnnotationCount(books);
 check('备份前标注计数可读', backupCount === 1, `count=${backupCount}`);
 const backupParent = path.join(OUT, 'backup-runs');
