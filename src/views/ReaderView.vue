@@ -111,7 +111,6 @@ const {
   readerVars,
   zoomPercent,
   readReaderSettings,
-  applyReaderStyle,
   changeFont,
   changeZoom,
   fitPdfWidth,
@@ -124,7 +123,7 @@ const {
   cfi: () => location.value?.cfi,
 });
 
-const { scheduleSave, flushSave, startSaveHeartbeat, stopSaveHeartbeat, handleVisibility, reset, dispose, pointLocator } =
+const { scheduleSave, flushSave, startSaveHeartbeat, handleVisibility, reset, dispose, pointLocator } =
   useReaderProgress({
     book: () => book.value,
     bookId: () => bookId.value,
@@ -289,12 +288,6 @@ function handleAnnotationHover(next: ReaderAnnotationHover | null) {
 
 function applyAnnotationsToEngine() {
   engine?.setAnnotations?.(annotations.value);
-}
-
-async function refreshAnnotations() {
-  if (!bookId.value) return;
-  annotations.value = await loadAnnotations(bookId.value);
-  applyAnnotationsToEngine();
 }
 
 function openAnnotationById(id: string) {

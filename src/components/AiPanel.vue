@@ -299,7 +299,7 @@ async function executeRun(inputRun: {
     history: inputRun.history,
     settings: settings.value,
   });
-  let activeConversation = conversation.value;
+  let activeConversation: AiConversation;
   try {
     activeConversation = await ensureConversation(inputRun.mode, inputRun.question);
   } catch (err) {
@@ -462,10 +462,6 @@ function resizeInput() {
   if (!el) return;
   el.style.height = 'auto';
   el.style.height = `${Math.min(120, Math.max(38, el.scrollHeight))}px`;
-}
-
-function modeLabel(mode: AiChatMode): string {
-  return AI_MODE_LABEL[mode];
 }
 
 watch(

@@ -98,7 +98,7 @@ export function buildAiContext(input: AiContextRequest): AiContextRequestResult 
   let paragraph = (selection?.paragraphText ?? '').replace(/\s+/g, ' ').trim();
   let before = (selection?.contextBefore ?? '').replace(/\s+/g, ' ').trim();
   let after = (selection?.contextAfter ?? '').replace(/\s+/g, ' ').trim();
-  let history = input.history
+  const history = input.history
     .filter((message) => message.role !== 'system')
     .slice(-8)
     .map((message) => ({

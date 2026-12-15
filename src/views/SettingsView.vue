@@ -37,7 +37,6 @@ import {
   getAiKeyHint,
   hasAiKey,
   loadAiSettings,
-  normalizeAiSettings,
   saveAiSettings,
   setAiKey,
   testAiConnection,
