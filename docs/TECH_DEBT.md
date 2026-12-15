@@ -12,7 +12,7 @@
 | ESLint 门禁 | 接入 ESLint 10 flat config（Vue + TypeScript），修复 8 个真实源码问题，`--max-warnings=0` 通过 | `eslint.config.js`、`pnpm lint`；KI-26 关闭 |
 | E2E 凭据隔离 | 新增内存 keyring 后端，隔离 E2E 设置 `READFLOW_KEYRING_MEMORY=1`，不再读写真实 Windows 凭据管理器 | `src-tauri/src/secrets.rs`、`scripts/e2e-isolated.mjs`；phase6 54/54 |
 | 持久化日志 | JSON Lines 落盘，2 MB 滚动保留 3 份；前端未捕获异常、Vue 错误、阅读器打开失败写入，Key/token 字段脱敏 | `src-tauri/src/logging.rs`、`src/services/logger.ts`；phase1 39/39 校验日志存在且不含测试 Key |
-| PDF 按需读取 | 新增 `book_read_range`，PDF 打开与封面元数据改用 `PDFDataRangeTransport` 按需读取字节区间；单次上限 64MB，避免整文件进入内存与 IPC 复制 | `src-tauri/src/books.rs`、`src/engines/pdfRange.ts`；cargo test 6 passed，phase1 39/39、phase5 95/95、phase6 54/54 |
+| PDF 按需读取 | 新增 `book_read_range`，PDF 打开与封面元数据改用 `PDFDataRangeTransport` 按需读取字节区间；单次上限 64MB，避免整文件进入内存与 IPC 复制 | `src-tauri/src/books.rs`、`src/engines/pdfRange.ts`；cargo test 通过，phase1 39/39、phase5 95/95、phase6 54/54 |
 | 全量读取上限 | EPUB 整文件读取上限降至 256MB，TXT/Markdown 维持 32MB；导入检查阶段提前拒绝超限文件 | `src-tauri/src/books.rs` |
 | Base URL 协议 | 远程地址强制 HTTPS；仅 localhost、回环、私网与链路本地地址允许 HTTP，兼容本机 Ollama/局域网服务 | `src-tauri/src/ai.rs`；2 个 Rust 测试 |
 | 依赖审计 | 修复 `epubjs → @xmldom/xmldom 0.7.13` 的 15 个已知漏洞，override 到 0.8.15 | `package.json`、`pnpm-lock.yaml`；`pnpm audit --registry=https://registry.npmjs.org --prod` 无已知漏洞 |
@@ -42,7 +42,7 @@
 - `pnpm check`：通过（ESLint `--max-warnings=0`、vue-tsc、cargo fmt、clippy `-D warnings`）。
 - `pnpm lint`：通过，0 error / 0 warning。
 - `cargo test --manifest-path src-tauri/Cargo.toml`：9 passed（日志脱敏 2 个、删除事务 2 个、PDF 范围读取 2 个、Base URL 校验 2 个、死表校验 1 个）。
-- `pnpm build`：通过；主 JS 535.98 kB（gzip 171.38），ReaderView 92.63 kB（gzip 29.93），CSS 90.19 kB。
+- `pnpm build`：通过；主 JS 539.43 kB（gzip 172.68），ReaderView 92.63 kB（gzip 29.93），CSS 90.19 kB。
 - `pnpm test:e2e e2e-phase1.mjs`：39/39；校验 `readflow.log` 存在且不含测试 Key；PDF 封面经范围读取生成。
 - `pnpm test:e2e e2e-phase3.mjs`：49/49。
 - `pnpm test:e2e e2e-phase4.mjs`：57/57。
