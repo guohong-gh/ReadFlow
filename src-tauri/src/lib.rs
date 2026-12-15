@@ -2,6 +2,7 @@ mod ai;
 mod backup;
 mod books;
 mod db;
+mod db_ops;
 mod error;
 
 use tauri::Manager;
@@ -40,6 +41,7 @@ pub fn run() {
             books::cover_save,
             books::cover_read,
             books::cover_delete,
+            db_ops::delete_book_record,
             backup::backup_stage_path,
             backup::backup_finalize,
             backup::backup_validate,

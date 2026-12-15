@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { getDb } from '@/database/db';
 import type { Book, BookFormat, BookStatus, Category } from '@/types';
 
@@ -143,21 +144,8 @@ export async function updateMissingFlags(flags: Array<{ id: string; missing: boo
 }
 
 export async function deleteBookRecord(id: string, bookTitle: string): Promise<void> {
-  const db = await getDb();
-  // 笔记是独立资产：保留并快照书名
-  await db.execute('UPDATE notes SET book_id = NULL, book_title = COALESCE(book_title, ?) WHERE book_id = ?', [
-    bookTitle,
-    id,
-  ]);
-  await db.execute(
-    'DELETE FROM ai_messages WHERE conversation_id IN (SELECT id FROM ai_conversations WHERE book_id = ?)',
-    [id],
-  );
-  await db.execute('DELETE FROM ai_conversations WHERE book_id = ?', [id]);
-  await db.execute('DELETE FROM annotations WHERE book_id = ?', [id]);
-  await db.execute('DELETE FROM reading_progress WHERE book_id = ?', [id]);
-  await db.execute('DELETE FROM reading_sessions WHERE book_id = ?', [id]);
-  await db.execute('DELETE FROM books WHERE id = ?', [id]);
+  // 事务在 Rust 侧执行：书籍、标注、进度、会话在同一连接内原子删除，笔记保留。
+  await invoke('delete_book_record', { bookId: id, bookTitle });
 }
 
 export async function listCategories(): Promise<Category[]> {
