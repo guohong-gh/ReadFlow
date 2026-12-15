@@ -11,6 +11,9 @@ import {
   updateMissingFlags,
 } from '@/database/repositories/books';
 import type { Book, BookStatus, Category, FileStat, InspectResult } from '@/types';
+import { mapLimit } from '@/utils/async';
+
+const STAT_CONCURRENCY = 8;
 
 export async function loadLibrary(): Promise<{ books: Book[]; categories: Category[] }> {
   const [books, categories] = await Promise.all([listBooks(), listCategories()]);
@@ -19,16 +22,14 @@ export async function loadLibrary(): Promise<{ books: Book[]; categories: Catego
 
 export async function checkMissingFiles(books: Book[]): Promise<Book[]> {
   if (!books.length) return books;
-  const stats = await Promise.all(
-    books.map(async (book) => {
-      try {
-        const stat = await invoke<FileStat>('file_stat', { path: book.filePath });
-        return { book, stat };
-      } catch {
-        return { book, stat: { exists: false, size: 0, mtime: 0 } as FileStat };
-      }
-    }),
-  );
+  const stats = await mapLimit(books, STAT_CONCURRENCY, async (book) => {
+    try {
+      const stat = await invoke<FileStat>('file_stat', { path: book.filePath });
+      return { book, stat };
+    } catch {
+      return { book, stat: { exists: false, size: 0, mtime: 0 } as FileStat };
+    }
+  });
 
   const changed: Array<{ id: string; missing: boolean }> = [];
   const updated = stats.map(({ book, stat }) => {

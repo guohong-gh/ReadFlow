@@ -137,9 +137,19 @@ export async function updateBook(id: string, patch: BookPatch): Promise<void> {
 }
 
 export async function updateMissingFlags(flags: Array<{ id: string; missing: boolean }>): Promise<void> {
+  if (!flags.length) return;
   const db = await getDb();
-  for (const flag of flags) {
-    await db.execute('UPDATE books SET missing = ? WHERE id = ?', [flag.missing ? 1 : 0, flag.id]);
+  // 一次启动可能检查上千本书，按状态分组批量更新，避免逐本执行。
+  for (const missing of [true, false]) {
+    const ids = flags.filter((flag) => flag.missing === missing).map((flag) => flag.id);
+    for (let index = 0; index < ids.length; index += 400) {
+      const chunk = ids.slice(index, index + 400);
+      const placeholders = chunk.map(() => '?').join(', ');
+      await db.execute(`UPDATE books SET missing = ? WHERE id IN (${placeholders})`, [
+        missing ? 1 : 0,
+        ...chunk,
+      ]);
+    }
   }
 }
 
