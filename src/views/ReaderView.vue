@@ -40,7 +40,7 @@ import { openMarkdown, openTxt } from '@/engines/text';
 import { getBook } from '@/database/repositories/books';
 import { createNote, getNote } from '@/database/repositories/notes';
 import { readBookBytes, readBookText, type TextContent } from '@/services/bookFiles';
-import { markBookOpened, loadReadingProgress, persistReadingPosition } from '@/services/readingService';
+import { markBookOpened, loadReadingProgress } from '@/services/readingService';
 import {
   addAnnotation,
   editAnnotationNote,
@@ -50,6 +50,7 @@ import {
 import { useLibraryStore } from '@/stores/library';
 import { useUiStore } from '@/stores/ui';
 import { MIN_FONT, MAX_FONT, useReaderAppearance } from '@/composables/useReaderAppearance';
+import { useReaderProgress } from '@/composables/useReaderProgress';
 import { errorMessage as messageOf } from '@/utils/error';
 import BaseModal from '@/components/BaseModal.vue';
 import ReaderAnnotationsPanel from '@/components/ReaderAnnotationsPanel.vue';
@@ -137,6 +138,13 @@ const {
   cfi: () => location.value?.cfi,
 });
 
+const { scheduleSave, flushSave, startSaveHeartbeat, stopSaveHeartbeat, handleVisibility, reset, dispose, pointLocator } =
+  useReaderProgress({
+    book: () => book.value,
+    bookId: () => bookId.value,
+    location: () => location.value,
+  });
+
 const chapterLabel = computed(() => location.value?.chapterTitle || CHAPTER_LABEL);
 const percent = computed(() => Math.round((location.value?.percent ?? 0) * 100));
 const pageLabel = computed(() => {
@@ -199,11 +207,6 @@ let unsubscribeAnnotation: (() => void) | null = null;
 let unsubscribeHover: (() => void) | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let resizeFrame = 0;
-let saveTimer: number | null = null;
-let saveHeartbeat = 0;
-let saveQueue: Promise<void> = Promise.resolve();
-let pendingLocation: ReaderLocation | null = null;
-let saveWarningShown = false;
 let unmounted = false;
 
 function errorOf(err: unknown): ReaderError {
@@ -219,124 +222,9 @@ function errorOf(err: unknown): ReaderError {
   return { title: '无法打开这本书', message: `请确认文件完整且为有效 ${formatLabel}。${message}` };
 }
 
-function scheduleSave(next: ReaderLocation) {
-  pendingLocation = next;
-  if (saveTimer) window.clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => {
-    saveTimer = null;
-    void flushSave();
-  }, 500);
-}
-
-function flushSave(): Promise<void> {
-  const next = pendingLocation;
-  if (!next || !book.value) return saveQueue;
-  pendingLocation = null;
-  const format = book.value.format;
-  const bookIdValue = bookId.value;
-  let locator: Locator;
-  if (format === 'pdf') {
-    locator = {
-      v: 1,
-      format: 'pdf',
-      page: next.page ?? 1,
-      chapterTitle: next.chapterTitle ?? undefined,
-      percent: next.percent,
-    };
-  } else if (format === 'txt' || format === 'markdown') {
-    locator = {
-      v: 1,
-      format,
-      charOffset: next.charOffset ?? 0,
-      chapterTitle: next.chapterTitle ?? undefined,
-      percent: next.percent,
-    };
-  } else {
-    locator = {
-      v: 1,
-      format: 'epub',
-      anchor: next.cfi,
-      href: next.href,
-      chapterTitle: next.chapterTitle ?? undefined,
-      percent: next.percent,
-      page: next.page ?? undefined,
-    };
-  }
-  const chapterTitleValue = next.chapterTitle;
-  const percentValue = next.percent;
-  saveQueue = saveQueue
-    .catch(() => {})
-    .then(async () => {
-      try {
-        await persistReadingPosition(
-          bookIdValue,
-          locator,
-          chapterTitleValue,
-          percentValue,
-        );
-      } catch (err) {
-        if (!saveWarningShown) {
-          saveWarningShown = true;
-          ui.toast(`阅读位置保存失败：${messageOf(err)}`, 'error');
-        }
-      }
-    });
-  return saveQueue;
-}
-
-function startSaveHeartbeat() {
-  stopSaveHeartbeat();
-  saveHeartbeat = window.setInterval(() => {
-    if (pendingLocation) void flushSave();
-  }, 5000);
-}
-
-function stopSaveHeartbeat() {
-  if (saveHeartbeat) {
-    window.clearInterval(saveHeartbeat);
-    saveHeartbeat = 0;
-  }
-}
-
-function handleVisibility() {
-  if (document.visibilityState === 'hidden') void flushSave();
-}
-
 function handleLocation(next: ReaderLocation) {
   location.value = next;
   scheduleSave(next);
-}
-
-function pointLocator(): Locator | null {
-  const current = location.value;
-  const record = book.value;
-  if (!current || !record) return null;
-  if (record.format === 'pdf') {
-    return {
-      v: 1,
-      format: 'pdf',
-      page: current.page ?? 1,
-      chapterTitle: current.chapterTitle ?? undefined,
-      percent: current.percent,
-    };
-  }
-  if (record.format === 'txt' || record.format === 'markdown') {
-    return {
-      v: 1,
-      format: record.format,
-      charOffset: current.charOffset ?? 0,
-      chapterTitle: current.chapterTitle ?? undefined,
-      percent: current.percent,
-    };
-  }
-  return {
-    v: 1,
-    format: 'epub',
-    anchor: current.cfi,
-    href: current.href,
-    chapterTitle: current.chapterTitle ?? undefined,
-    percent: current.percent,
-  };
 }
 
 function sameBookmark(annotation: Annotation, locator: Locator | null): boolean {
@@ -710,7 +598,7 @@ async function loadReader() {
   annotations.value = [];
   selection.value = null;
   hoveredAnnotation.value = null;
-  saveWarningShown = false;
+  reset();
 
   try {
     const record = await getBook(bookId.value);
@@ -904,10 +792,6 @@ async function goToChapter(item: ReaderTocItem) {
 }
 
 async function goBack() {
-  if (saveTimer) {
-    window.clearTimeout(saveTimer);
-    saveTimer = null;
-  }
   if (aiOpen.value) {
     await aiPanelRef.value?.prepareClose?.();
   }
@@ -951,13 +835,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', handlePageHide);
   window.removeEventListener('pagehide', handlePageHide);
   document.removeEventListener('visibilitychange', handleVisibility);
-  stopSaveHeartbeat();
+  dispose();
   resizeObserver?.disconnect();
   if (resizeFrame) cancelAnimationFrame(resizeFrame);
-  if (saveTimer) {
-    window.clearTimeout(saveTimer);
-    saveTimer = null;
-  }
   void flushSave();
   unsubscribeLocation?.();
   unsubscribeKey?.();
