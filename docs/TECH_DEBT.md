@@ -1,6 +1,6 @@
 # ReadFlow 技术债清单
 
-> 更新时间：2026-12-15；基线版本 0.9.3。只记录已核实的事实，未验证项标注为“未验证”。
+> 更新时间：2026-12-16；基线版本 0.9.5。只记录已核实的事实，未验证项标注为“未验证”。
 
 ## 已处理
 
@@ -28,33 +28,33 @@
 | 大文件阻塞 | `book_inspect`、`book_read_file`、`book_read_text` 移入阻塞线程池 | `src-tauri/src/books.rs` |
 | 脚本清理 | 删除 31 个 `_` 调试/恢复脚本 | 脚本数 75 → 44 |
 | E2E 自包含 | phase3/4/5 不再依赖真实库种子；phase5 覆盖标注、笔记、备份 | phase1 39/39，phase4 57/57，phase5 95/95 |
+| ReaderView 模板组件化（0.9.5） | 从 `ReaderView.vue` 抽出 `ReaderLocatePanel.vue`（文本定位面板）与 `ReaderStylePanel.vue`（显示设置面板）；`useTextLocate` 导出 `TextLocateSession` 类型，子组件只通过 computed 写回会话 ref，不改 props | `src/components/ReaderLocatePanel.vue`、`ReaderStylePanel.vue`、`src/composables/useTextLocate.ts`、`src/views/ReaderView.vue`；1,049 行 → 796 行；`pnpm check`、`pnpm build`、phase4 57/57、phase5 95/95、phase9 50/50 |
+| 脚本目录收敛（0.9.5） | 9 个 `pdf-*` 手工探针与 `text-debug.mjs`、`text-smoke.mjs` 移入 `scripts/diagnostics/`，并修正 `pdf-smoke.mjs` 的仓库根路径；根目录保留 39 个被命令、文档或门禁引用的脚本，新增目录说明 | `scripts/README.md`、`scripts/diagnostics/`；`e2e-isolated.mjs` 白名单与 `package.json` 命令不变 |
 
 ## 仍需处理
 
 | 优先级 | 问题 | 影响 | 建议 |
 | --- | --- | --- | --- |
-| P2 | `ReaderView.vue` 仍有 728 行，模板与阅读页 UI 集中 | 阅读器 UI 迭代仍有回归面 | 下一步按阅读页区块拆组件，先保持 E2E 行为 |
-| P2 | `src-tauri/target` 约 29.2 GB、`spikes` 约 7.1 GB | 占磁盘 | 确认不再需要后清理；已被 `.gitignore` 排除 |
-| P2 | 仍有 44 个脚本，含 10 个 `pdf-*` 手工探针 | 入口分散 | 收敛为 `scripts/e2e/` 与 `scripts/diagnostics/`，其余归档 |
+| P2 | `src-tauri/target` 33.87 GB、`spikes` 6.96 GB（`release` 0.15 GB、`artifacts` 0.09 GB 属正常产物） | 占磁盘 | 确认不再需要后清理 `target`（可 `cargo clean`）与 `spikes`；均已被 `.gitignore` 排除 |
+| P2 | `ReaderView.vue` 仍有 796 行，工具栏、页脚、目录面板、选区菜单、批注弹窗仍在 View 内 | 阅读器 UI 迭代仍有回归面 | 需要时可照同样方式继续抽工具栏/选区菜单组件，行为由 phase4/5/9 覆盖 |
+| P3 | 0.9.5 新增的 `useTextLocate.ts`（969 行）、`e2e-phase9.mjs`（913 行）、`src-tauri/src/update.rs`（685 行）偏大 | 单文件维护成本 | 目前逻辑内聚，暂不拆；后续扩展时再按流程拆分 |
 
 ## 验证记录
 
 - `pnpm check`：通过（ESLint `--max-warnings=0`、vue-tsc、cargo fmt、clippy `-D warnings`）。
-- `pnpm lint`：通过，0 error / 0 warning。
-- `cargo test --manifest-path src-tauri/Cargo.toml`：9 passed（日志脱敏 2 个、删除事务 2 个、PDF 范围读取 2 个、Base URL 校验 2 个、死表校验 1 个）。
-- `pnpm build`：通过；主 JS 539.43 kB（gzip 172.68），ReaderView 92.63 kB（gzip 29.93），CSS 90.19 kB。
-- `pnpm test:e2e e2e-phase1.mjs`：39/39；校验 `readflow.log` 存在且不含测试 Key；PDF 封面经范围读取生成。
-- `pnpm test:e2e e2e-phase3.mjs`：49/49。
-- `pnpm test:e2e e2e-phase4.mjs`：57/57。
-- `pnpm test:e2e e2e-phase5.mjs`：95/95；另将 PDF 首段临时降至 16KB，强制 66KB 样本走 `book_read_range`，PDF 打开、文本选择、标注与重开全部通过，随后恢复 2MB 首段。
-- `pnpm test:e2e e2e-phase6.mjs`：54/54；使用内存 keyring，真实库未变化。
-- 真实库核对：5 books、0 annotations、0 notes、2 AI 会话、3 AI 消息、5 reading_progress，E2E 后未变化；`reading_sessions` 由迁移 v2 删除，隔离库已验证，真实库在下次启动时迁移。
-- `pnpm audit --registry=https://registry.npmjs.org --prod`：通过，无已知漏洞；`@xmldom/xmldom` 已 override 到 0.8.15。
+- `pnpm build`：通过；主 JS `index-PsJ3TGTb.js` 542.10 kB（gzip 173.62）。
+- `cargo test --manifest-path src-tauri/Cargo.toml`：24 passed（含日志脱敏、删除事务、PDF 范围读取、Base URL 校验、死表校验、`locate_history` 删书清理、`textcache` key 白名单与上限、`text_export_write` 3 项、更新模块 5 项）。
+- `node scripts/check-text-locate.mjs`：38/38；`node scripts/check-locate-export.mjs`：5/5；`node scripts/check-update.mjs`：6/6。
+- `pnpm test:e2e e2e-phase4.mjs`：57/57；`e2e-phase5.mjs`：95/95；`e2e-phase9.mjs`：50/50。三次运行后隔离目录已清理，真实数据库未发生变化。
+- `pnpm audit --prod --registry=https://registry.npmjs.org`：通过，无已知漏洞。
+- 0.9.5 发布验证见 `CHANGELOG.md`：GitHub Release `v0.9.5` 已上传 `ReadFlow_0.9.5_x64-setup.exe`（7,919,947 B，SHA-256 `b5bdd9b05b3e3130d83eb5ba9e164618394bb608e2f61ebddf677b468a97ff27`）；本轮未重新打包。
 
 ## 已知限制
 
 - 隔离 E2E 通过 `READFLOW_KEYRING_MEMORY=1` 使用进程内 keyring；生产构建仍走系统凭据管理器。
 - 隔离 E2E 的 AI 用例使用本地 mock server（`127.0.0.1:8798`）与假 Key，不触碰真实服务。
 - PDF 单次范围读取上限 64MB；单个对象超过上限的极端 PDF 可能读取失败，需专项样本验证。
-- CSP 收紧已在 dev 运行下由 phase1/5/6 验证；生产 exe 尚未重新打包并单独启动验证。
-- `release/ReadFlow_0.9.3_portable/ReadFlow.exe` 仍是旧构建，本次未重新打包。
+- 本轮模板拆分只在开发版（`tauri dev`）下经 phase4/5/9 验证，未重新打包生产 exe；0.9.5 安装包仍是发布提交 `5234fc1` 时的构建。
+- 本地 `release/` 只有 0.9.3 / 0.9.4 的便携版与安装包；0.9.5 仅通过 GitHub Release 提供 NSIS 安装包（见 README / CHANGELOG），本地无 0.9.5 便携版目录。
+- `scripts/diagnostics/` 探针本轮只做归档与 `pdf-smoke.mjs` 根路径修正，未逐个运行验证。
+- 0.9.5 的其余未验证项见 `CHANGELOG.md` 0.9.5「验证」小节。
