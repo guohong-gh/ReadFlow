@@ -30,12 +30,12 @@
 | E2E 自包含 | phase3/4/5 不再依赖真实库种子；phase5 覆盖标注、笔记、备份 | phase1 39/39，phase4 57/57，phase5 95/95 |
 | ReaderView 模板组件化（0.9.5） | 从 `ReaderView.vue` 抽出 `ReaderLocatePanel.vue`（文本定位面板）与 `ReaderStylePanel.vue`（显示设置面板）；`useTextLocate` 导出 `TextLocateSession` 类型，子组件只通过 computed 写回会话 ref，不改 props | `src/components/ReaderLocatePanel.vue`、`ReaderStylePanel.vue`、`src/composables/useTextLocate.ts`、`src/views/ReaderView.vue`；1,049 行 → 796 行；`pnpm check`、`pnpm build`、phase4 57/57、phase5 95/95、phase9 50/50 |
 | 脚本目录收敛（0.9.5） | 9 个 `pdf-*` 手工探针与 `text-debug.mjs`、`text-smoke.mjs` 移入 `scripts/diagnostics/`，并修正 `pdf-smoke.mjs` 的仓库根路径；根目录保留 39 个被命令、文档或门禁引用的脚本，新增目录说明 | `scripts/README.md`、`scripts/diagnostics/`；`e2e-isolated.mjs` 白名单与 `package.json` 命令不变 |
+| 磁盘清理 | 删除 `spikes/`（`tauri-smoke` 试验工程，含 6.96 GB 构建产物）并执行 `cargo clean` 清理 `src-tauri/target`（删除 31,212 个文件、33.9 GiB） | 清理后两个目录均不存在；F 盘可用空间 193.32 GB → 216.62 GB；两者均在 `.gitignore` 中 |
 
 ## 仍需处理
 
 | 优先级 | 问题 | 影响 | 建议 |
 | --- | --- | --- | --- |
-| P2 | `src-tauri/target` 33.87 GB、`spikes` 6.96 GB（`release` 0.15 GB、`artifacts` 0.09 GB 属正常产物） | 占磁盘 | 确认不再需要后清理 `target`（可 `cargo clean`）与 `spikes`；均已被 `.gitignore` 排除 |
 | P2 | `ReaderView.vue` 仍有 796 行，工具栏、页脚、目录面板、选区菜单、批注弹窗仍在 View 内 | 阅读器 UI 迭代仍有回归面 | 需要时可照同样方式继续抽工具栏/选区菜单组件，行为由 phase4/5/9 覆盖 |
 | P3 | 0.9.5 新增的 `useTextLocate.ts`（969 行）、`e2e-phase9.mjs`（913 行）、`src-tauri/src/update.rs`（685 行）偏大 | 单文件维护成本 | 目前逻辑内聚，暂不拆；后续扩展时再按流程拆分 |
 
