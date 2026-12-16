@@ -33,9 +33,10 @@
   - P2：繁简/异体字映射（OpenCC 3221 条单字繁→简，繁体查询可命中简体原文）；「书库」跨书定位（排除当前书，命中显示书名，点击打开目标书并自动定位闪烁；超 32MB TXT / 256MB EPUB / 512MB PDF 跳过并提示，PDF 256–512MB 提示改书内定位）；AI 辅助「只记得大意」（默认关闭、每次开面板重置，显式勾选后**仅把用户输入的大意描述**发给已配置的 AI 服务生成最多 5 个关键词，不发送书名、正文或位置，匹配仍在本机完成；无 Key/取消有明确提示）。
   - P3：候选结果可「复制结果」为 Markdown 或「导出 .md」（系统保存对话框，仅允许 `.md/.markdown/.txt`、≤2MB）；扫描版 PDF 明确提示先做 OCR；单本建索引显示当前页/章细节并可取消，跨书检索显示当前书名与按章/按页进度，可随时「取消」并停止后台抽取、不写缓存。
 - **软件更新（GitHub Releases）**：默认更新源为 [`guohong-gh/ReadFlow`](https://github.com/guohong-gh/ReadFlow)，设置页「软件更新」也可改填其他公开 GitHub 仓库 `owner/repo`（或粘贴完整仓库链接）。点击「检查更新」从 GitHub 最新 Release 获取版本、更新说明与 Windows 安装包，展示发布日期、大小与是否提供 SHA-256；「下载安装包」显示进度并保存到 `%APPDATA%\com.readflow.app\updates\`（仅接受 GitHub Releases HTTPS 链接与 `.exe/.msi`，有 `sha256:` digest 时校验通过才落盘），下载完成后可确认启动安装程序，也可直接打开发布页。手动更新，不做静默后台更新；未签名安装包仍可能触发 SmartScreen；需要仓库已发布带 `.exe/.msi` 的 Release。
+- **电子书下载**：侧栏「下载」页可直接搜索并下载电子书。内置公开源「古腾堡计划（Project Gutenberg）」，在 Rust 侧完成搜索与 EPUB/TXT 下载；「书源管理」支持填入 JSON 规则添加自定义书源，分**文件源**（单文件直下 EPUB/PDF/TXT/MD）与**章节源**（搜索 → 目录 → 逐章抓取正文 → 拼装 TXT，章节标题规范化为 `第N章 …` 以被 TXT 阅读器识别目录），规则支持点号/下标/带引号键字段路径、`{query}`/`{page}`/`{id}`/`{chapterId}` 等 URL 模板与自定义请求头。下载完成后自动走现有导入管线进入书架并清理临时文件；支持进度、取消、重试与远程封面代理（Rust 转 data URL）。不内置番茄小说等需登录/反爬的站点，此类平台需自备可用的 JSON 接口按章节源自填。
 - **持久化**：书籍、分类、收藏、阅读状态、阅读位置、阅读设置、主题、窗口尺寸、标注、定位历史跨进程保留。
 
-暂未实现：滚动/双页模式切换、全文索引与搜索（含笔记 FTS5）、阅读历史与统计、笔记导出/双链、后台自动更新与代码签名；扫描 PDF 只提示无文字层并建议 OCR，不做 OCR；真实 OpenAI 兼容 Provider 需用户凭据复验。文本定位 P0/P1/P2/P3 均已实现；跨书检索不落盘索引（内存优先复用 textcache），AI 辅助需先在设置页配置可用 Key；软件更新需联网访问 GitHub，且仓库需发布包含 Windows `.exe` / `.msi` 安装包的 Release。
+暂未实现：滚动/双页模式切换、全文索引与搜索（含笔记 FTS5）、阅读历史与统计、笔记导出/双链、后台自动更新与代码签名；扫描 PDF 只提示无文字层并建议 OCR，不做 OCR；真实 OpenAI 兼容 Provider 需用户凭据复验。文本定位 P0/P1/P2/P3 均已实现；跨书检索不落盘索引（内存优先复用 textcache），AI 辅助需先在设置页配置可用 Key；软件更新需联网访问 GitHub，且仓库需发布包含 Windows `.exe` / `.msi` 安装包的 Release；电子书下载内置源只有古腾堡计划（公版书，以英文为主），搜索与下载需联网访问 gutenberg.org。
 
 ## 技术栈
 
@@ -138,6 +139,8 @@ node scripts/e2e-phase6.mjs        # 50 项：AI 配置/密钥、四格式划词
 node scripts/e2e-phase7.mjs        # 79 项：笔记 CRUD/Markdown、搜索筛选、四格式存笔记与跳回、AI/标注来源
 node scripts/e2e-phase8.mjs        # 33 项：12 个扩展样本、100 页/双栏/扫描 PDF、GB18030/4MB TXT、EPUB/MD 变体、性能、异常导入、备份、资源释放
 node scripts/e2e-phase9.mjs        # 50 项：定位全流程（P0~P3）、书库跨书定位与取消/复制结果、单本取消不写缓存、设置页更新源仓库校验
+node scripts/check-download-source.mjs # 8 项纯函数断言：内置源/书源模板、非法书源拒绝、字段路径与请求头过滤、存储解析、进度与大小格式化（无需启动应用）
+node scripts/e2e-phase10.mjs       # 下载功能：古腾堡真实搜索下载 EPUB 入库、自定义章节书源（本地模拟接口）搜索/逐章抓取/TXT 拼装/目录识别、非法书源提示、临时文件清理；需联网
 node scripts/check-text-locate.mjs # 38 项纯函数断言：归一化映射、分片、三轮匹配、打分排序、无结果、输入解析、剪贴板正文判定、繁简映射与关键词解析（无需启动应用）
 node scripts/check-locate-export.mjs # 5 项纯函数断言：导出时间/文件名清洗/Markdown 报告/无候选兜底（无需启动应用）
 node scripts/check-update.mjs       # 5 项纯函数断言：GitHub 仓库链接规范化/非法拒绝、安装包大小、Release 时间与说明兜底（无需启动应用）

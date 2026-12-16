@@ -3,6 +3,7 @@ mod backup;
 mod books;
 mod db;
 mod db_ops;
+mod download;
 mod error;
 mod logging;
 mod secrets;
@@ -27,6 +28,7 @@ pub fn run() {
             }
             backup::apply_pending_restore(app.handle());
             app.manage(ai::AiState::default());
+            app.manage(download::DownloadState::default());
             Ok(())
         })
         .plugin(
@@ -95,6 +97,11 @@ pub fn run() {
             ai::ai_test,
             ai::ai_stream,
             ai::ai_cancel,
+            download::download_search,
+            download::download_start,
+            download::download_cancel,
+            download::download_cleanup,
+            download::download_fetch_cover,
             logging::log_event,
         ])
         .run(tauri::generate_context!())

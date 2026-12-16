@@ -135,7 +135,7 @@ fn resolve_books_dir(app: &AppHandle) -> Result<BooksDir, AppError> {
 }
 
 /// 把书名清洗成 Windows 可用的文件名主干。
-fn sanitize_stem(title: &str) -> String {
+pub(crate) fn sanitize_stem(title: &str) -> String {
     let mut out = String::new();
     let mut chars = 0usize;
     let mut last_space = false;

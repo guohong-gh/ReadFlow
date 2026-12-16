@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   BookOpen,
   Clock3,
+  Download,
   FolderPlus,
   Library,
   Moon,
@@ -33,6 +34,7 @@ const navItems = [
   { path: '/', label: '书架', icon: Library, exact: true },
   { path: '/recent', label: '最近阅读', icon: Clock3, exact: false },
   { path: '/notes', label: '阅读笔记', icon: NotebookPen, exact: false },
+  { path: '/download', label: '下载', icon: Download, exact: false },
   { path: '/settings', label: '设置', icon: Settings, exact: false },
 ];
 

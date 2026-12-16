@@ -15,7 +15,7 @@ const title = computed(() => {
   }
   return String(route.meta.title ?? '书架');
 });
-const showSearch = computed(() => !['settings', 'notes'].includes(String(route.name)));
+const showSearch = computed(() => !['settings', 'notes', 'download'].includes(String(route.name)));
 const showViews = computed(() => ['library', 'recent', 'category'].includes(String(route.name)));
 const showRefresh = computed(() => ['library', 'recent', 'category'].includes(String(route.name)));
 </script>

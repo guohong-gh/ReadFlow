@@ -162,6 +162,10 @@ const env = {
   READFLOW_KEYRING_MEMORY: '1',
   READFLOW_E2E_IDENTIFIER: identifier,
 };
+if (target === 'e2e-phase10.mjs') {
+  // 下载功能 E2E：把导入的书籍副本也放进隔离目录，避免写入真实 books 目录。
+  env.READFLOW_BOOKS_DIR = path.join(runDir, 'books-root');
+}
 const cargoBin = process.env.USERPROFILE ? path.join(process.env.USERPROFILE, '.cargo', 'bin') : '';
 if (cargoBin && fs.existsSync(cargoBin)) {
   env.PATH = `${cargoBin};${env.PATH ?? env.Path ?? ''}`;

@@ -2,6 +2,23 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 结构，版本号在正式发布后使用语义化版本。
 
+## [0.9.6] - 2026-12-16
+
+### 新增
+
+- **电子书下载中心**（侧栏「下载」页）：在 ReadFlow 界面内直接搜索并下载电子书，完成后自动走现有导入管线进入书架（重复书跳过并提示）。
+  - 内置公开书源「古腾堡计划（Project Gutenberg）」：Rust 侧搜索（`https://www.gutenberg.org/ebooks/search/`）并下载 EPUB（依次尝试 `epub3.images`、`epub.images`）或 TXT 回退；远程封面经 Rust 代理转 data URL 以适配 CSP。
+  - **书源管理**（`SourceManagerModal.vue`）：内置源只读，自定义书源以 JSON 规则保存在 `settings.json` 的 `downloadSources`（`downloadSourceId` 记住上次选择），提供文件源与章节源两份模板、保存前校验、编辑与删除。规则字段：`name`、`mode`（`file` | `chapters`）、`headers`、`search{url,items,fields{title,author,cover,id,ext,downloadUrl},hasMore}`、`download{url,ext}`、`chapters{url,items,fields{id,title}}`、`content{url,text,html}`；支持点号/下标/带引号键（如 `formats["text/plain; charset=utf-8"]`）、数组隐式下钻与 `{query}`/`{page}`/`{id}`/`{title}`/`{author}`/`{ext}`/`{downloadUrl}`/`{chapterId}`/`{chapterTitle}`/`{index}` URL 模板。
+  - **章节型书源**：搜索 → 目录 → 并发 4 逐章抓取（单章 60ms 间隔、失败重试 1 次）→ 去标签/实体解码 → 拼装 TXT（`第N章 …` 标题规范化以被 TXT 阅读器识别为目录），写入 `<app_data_dir>/downloads/` 后导入并清理临时文件。
+  - 后端 `src-tauri/src/download.rs`：新增命令 `download_search` / `download_start` / `download_cancel` / `download_cleanup` / `download_fetch_cover` 与事件 `download://progress`；限制文件 256MB、拼装 TXT 28MB、单章 2MB、封面 2MB、JSON 8MB、HTML 4MB、结果 50 条、章节 3000 章；复用现有 `reqwest`/`futures-util`/`tokio`，无新增依赖与数据库迁移。
+  - 纯函数回归 `scripts/check-download-source.mjs`（8 项）、后端单测 10 项（含 1 个 ignored 真实网络测试 `live_gutenberg_search_and_download`）、E2E `scripts/e2e-phase10.mjs`。
+  - 不内置番茄小说等需登录/反爬（正文私有字体混淆）的站点，也不集成 `POf-L/Fanqie-novel-Downloader`（仅 Release 分发、源码仓库不公开、无 CLI/API）；此类平台需自备可用接口以章节型自填书源接入。
+
+### 验证
+
+- `cargo test --lib` 34 项通过（含下载模块 10 项，1 项 ignored 真实网络测试单独运行通过）；`cargo clippy --all-targets -- -D warnings`、`cargo fmt --check` 通过；`pnpm lint`、`pnpm typecheck`、`pnpm build` 通过；`node scripts/check-download-source.mjs` 8/8 通过。
+- 隔离 E2E `scripts/e2e-phase10.mjs` 19/19 通过：古腾堡真实搜索（alice）并下载 EPUB 入库、自定义章节书源（本地 127.0.0.1 模拟接口）搜索 → 逐章抓取 → 拼装 TXT 入库 → 阅读器目录识别 3 章并跳转、非法书源报错、临时下载文件清理、控制台零 error；真实数据库未变化。
+
 ## [0.9.5] - 2026-12-16
 
 ### 新增
