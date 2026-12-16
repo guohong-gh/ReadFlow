@@ -47,14 +47,14 @@
 - `node scripts/check-text-locate.mjs`：38/38；`node scripts/check-locate-export.mjs`：5/5；`node scripts/check-update.mjs`：6/6。
 - `pnpm test:e2e e2e-phase4.mjs`：57/57；`e2e-phase5.mjs`：95/95；`e2e-phase9.mjs`：50/50。三次运行后隔离目录已清理，真实数据库未发生变化。
 - `pnpm audit --prod --registry=https://registry.npmjs.org`：通过，无已知漏洞。
-- 0.9.5 发布验证见 `CHANGELOG.md`：GitHub Release `v0.9.5` 已上传 `ReadFlow_0.9.5_x64-setup.exe`（7,919,947 B，SHA-256 `b5bdd9b05b3e3130d83eb5ba9e164618394bb608e2f61ebddf677b468a97ff27`）；本轮未重新打包。
+- 0.9.6 发布验证见 `CHANGELOG.md`：GitHub Release `v0.9.6`（Latest）已上传 `ReadFlow_0.9.6_x64-setup.exe`（7,986,008 B，SHA-256 `5a933c9356839376b0e1404dd6be4afda0e7cf3b4e80f16df965ddfe7572223b`），并同步到本地 `release/`（安装包、便携版目录、绿色 zip、`SHA256SUMS-0.9.6.txt`）；`v0.9.5` Release 保留为历史版本。
 
 ## 已知限制
 
 - 隔离 E2E 通过 `READFLOW_KEYRING_MEMORY=1` 使用进程内 keyring；生产构建仍走系统凭据管理器。
 - 隔离 E2E 的 AI 用例使用本地 mock server（`127.0.0.1:8798`）与假 Key，不触碰真实服务。
 - PDF 单次范围读取上限 64MB；单个对象超过上限的极端 PDF 可能读取失败，需专项样本验证。
-- 本轮模板拆分只在开发版（`tauri dev`）下经 phase4/5/9 验证，未重新打包生产 exe；0.9.5 安装包仍是发布提交 `5234fc1` 时的构建。
-- 本地 `release/` 只有 0.9.3 / 0.9.4 的便携版与安装包；0.9.5 仅通过 GitHub Release 提供 NSIS 安装包（见 README / CHANGELOG），本地无 0.9.5 便携版目录。
+- 0.9.6 安装包已重新打包并上传 GitHub Release（见上）；release 构建在开发机上执行，尚无 CI 自动构建与发布工作流。
+- 本地 `release/` 含 0.9.3 / 0.9.4 / 0.9.6 的便携版与安装包（0.9.5 仅通过 GitHub Release 提供 NSIS 安装包）。
 - `scripts/diagnostics/` 探针本轮只做归档与 `pdf-smoke.mjs` 根路径修正，未逐个运行验证。
 - 0.9.5 的其余未验证项见 `CHANGELOG.md` 0.9.5「验证」小节。

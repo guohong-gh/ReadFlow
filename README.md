@@ -77,7 +77,7 @@ pnpm tauri build --debug --no-bundle
 
 ```powershell
 pnpm tauri build --bundles nsis
-# 安装包：src-tauri/target/release/bundle/nsis/ReadFlow_0.9.3_x64-setup.exe
+# 安装包：src-tauri/target/release/bundle/nsis/ReadFlow_0.9.6_x64-setup.exe
 # 便携 exe：src-tauri/target/release/readflow.exe
 ```
 
