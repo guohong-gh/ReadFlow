@@ -1,6 +1,6 @@
 # ReadFlow 系统架构
 
-版本：v1.11（0.9.5 未发布：文本定位 P3 与应用内更新后）
+版本：v1.11（0.9.5：文本定位 P0–P3 与应用内更新后）
 状态：阶段 1、阶段 2（EPUB / PDF / TXT / Markdown）、开发计划阶段 3（进度 / 标注 / 备份恢复）、阶段 4（AI 阅读助手）、阶段 5 基础笔记、阶段 6 发布打包与 0.9.5 文本定位（P0/P1/P2/P3）、应用内更新（GitHub Releases）已按此实现；偏离继续记录 ADR。
 
 ## 1. 架构目标
@@ -244,7 +244,7 @@ Pinia 只保存跨组件共享状态：
 - **Key 可观测性**：`secret_hint` 从 keyring 读取后只返回 `••••` + 末 4 位，前端显示“已保存 ••••8c8c”；不返回明文，不写日志，不进入 `settings.json`。
 - **DeepSeek 接口**：`baseUrl = https://api.deepseek.com`（`/v1` 只是兼容别名），模型 `deepseek-flash` / `deepseek-v4-pro`；`deepseek-chat`、`deepseek-reasoner` 已于 2026-07-24 下线。思考模式默认开启且忽略 `temperature`，思维链走 `delta.reasoning_content`，本项目只解析 `delta.content`，因此预设把输出上限默认设为 4096；0.9.3 起支持在「高级 → 思考模式」里关闭思考，前端只在 DeepSeek 预设下把 `thinking: disabled` 传给 Rust，Rust 原样写入请求体 `{"thinking":{"type":"disabled"}}`；自定义服务商不发送该字段。思维链 `delta.reasoning_content` 仍不展示（见 KNOWN_ISSUES KI-31）。
 
-### 4.11 应用内更新（0.9.5 未发布）
+### 4.11 应用内更新（0.9.5）
 
 - **入口与配置**：设置页新增「软件更新」区，默认更新源为 `guohong-gh/ReadFlow`（`DEFAULT_UPDATE_REPO`），用户可改填其他 GitHub 公开仓库 `owner/repo`（支持完整仓库链接），保存到 `settings.json` 的 `updateRepo`（`src/services/updateService.ts` 的 `normalizeUpdateRepo` 统一校验与规范化）；未保存过设置或清空时回退默认仓库。
 - **检查**：`update_check(repo, current_version)`（`src-tauri/src/update.rs`）带 User-Agent 请求 `https://api.github.com/repos/{owner}/{repo}/releases/latest`；校验仓库格式、解析 release（tag/name/body/published_at/html_url/assets），按数值段比较版本并区分预发布；从资产中优先选 `*setup*.exe`/`*installer*.exe`，其次 `.exe`/`.msi`，若资产带 `sha256:<64hex>` digest 则一并返回。错误统一为 `{code,message}`（`UPDATE_REPO_INVALID`、`UPDATE_NOT_FOUND`、`UPDATE_RATE_LIMIT`、`UPDATE_NETWORK`、`UPDATE_HTTP`、`UPDATE_RESPONSE_INVALID` 等）。

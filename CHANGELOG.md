@@ -2,7 +2,7 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 结构，版本号在正式发布后使用语义化版本。
 
-## [未发布]
+## [0.9.5] - 2026-12-16
 
 ### 新增
 

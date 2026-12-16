@@ -302,7 +302,7 @@ interface LocatorBase {
 
 - 0.9.0 与 0.9.1 均未新增表、字段或索引，不需要迁移；`notes` 仍为 0.8.0 结构。0.9.1 只改打包配置（WebView2 内置引导）与 CSP，不触碰数据层。
 - 0.9.2 与 0.9.3 同样不触碰数据库：AI 服务商、模型与思考模式只存在 `settings.json` 的 `aiSettings`（新增可选 `provider` / `thinkingMode` 字段），API Key 只在 Windows 凭据管理器；无迁移、无新表。
-- 0.9.5（未发布）新增迁移 v4 `locate_history`（见 2.7.1）；`db_ops::tests` 在内存库中同步执行 `LOCATE_HISTORY_SCHEMA` 并断言删书会清空该表。其余 0.9.x 改动（books 副本 `storage_path` 为 v3）不变更本表结构。
+- 0.9.5 新增迁移 v4 `locate_history`（见 2.7.1）；`db_ops::tests` 在内存库中同步执行 `LOCATE_HISTORY_SCHEMA` 并断言删书会清空该表。其余 0.9.x 改动（books 副本 `storage_path` 为 v3）不变更本表结构。
 - 备份格式仍为 `formatVersion=1`；阶段 6 E2E 以 17 本书（5 基线 + 12 临时样本）创建并校验备份，确认 `bookCount` 与 `readflow.db` 一致。
 - 所有临时样本、标注与笔记在验收后清理；生产检查会删除测试 Key 并恢复默认 AI 配置。
 - 数据库损坏恢复仍沿用 `safety/readflow-before-restore-*.db` 安全副本；阶段 3 的恢复流程在 0.9.0 全量回归中重新执行并通过，0.9.1 生产回归 26/26 覆盖备份入口。

@@ -227,4 +227,4 @@ artifacts/        # 阶段验收截图
 - `pnpm tauri dev` 与 `pnpm tauri build --debug` 共用 `src-tauri/target/debug/readflow.exe`；运行 dev 会覆盖生产资源版，需生产验收时先停止 dev 再构建。
 - 质量门槛为 ESLint、vue-tsc、构建、真实运行与 E2E。
 - 主文档已下发 CSP（`default-src 'self'`，保留 `script-src 'unsafe-inline'` 以兼容 EPUB blob iframe 内的 epub.js 注入）；EPUB iframe 自身仍用 `script-src 'none'` 阻止书籍内脚本。CSP 下 EPUB 划词/高亮/悬停/删除已在生产版验证 12/12，但尚无独立的 XSS 渗透测试。
-- **兼容性缺口**：0.9.3 安装包与便携版只在当前 Windows 11（build 26300）验证；未在干净 Windows 10、干净 Windows 11 或旧版 WebView2 上执行。安装包已内置 WebView2 引导程序，可降低“干净 Win10 装完打不开”的风险，但该路径本身未在干净环境实测。安装包未签名，SmartScreen 可能提示未知发布者；已提供设置页手动检查并从 GitHub Releases 下载安装包（0.9.5 未发布），未做后台静默自动更新，真实仓库发布链路待验证。正式 1.0.0 前必须补齐干净环境验证。
+- **兼容性缺口**：0.9.3 安装包与便携版只在当前 Windows 11（build 26300）验证；未在干净 Windows 10、干净 Windows 11 或旧版 WebView2 上执行。安装包已内置 WebView2 引导程序，可降低“干净 Win10 装完打不开”的风险，但该路径本身未在干净环境实测。安装包未签名，SmartScreen 可能提示未知发布者；0.9.5 起已提供设置页手动检查并从 GitHub Releases（`guohong-gh/ReadFlow`）下载安装包，未做后台静默自动更新。正式 1.0.0 前必须补齐干净环境验证。
