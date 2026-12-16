@@ -967,3 +967,5 @@ export function useTextLocate(options: UseTextLocateOptions) {
     reset,
   };
 }
+
+export type TextLocateSession = ReturnType<typeof useTextLocate>;

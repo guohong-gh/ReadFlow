@@ -16,7 +16,13 @@ const THEME_MAP: Record<Theme, Omit<ReaderStyle, 'fontSize' | 'lineHeight'>> = {
   warm: { background: '#f5f1ea', foreground: '#2b2721', muted: '#857a69', accent: '#6f8477' },
 };
 
-const themes: Array<{ key: Theme; label: string; icon: typeof Sun }> = [
+export interface ReaderThemeOption {
+  key: Theme;
+  label: string;
+  icon: typeof Sun;
+}
+
+const themes: ReaderThemeOption[] = [
   { key: 'light', label: '明亮', icon: Sun },
   { key: 'dark', label: '暗色', icon: Moon },
   { key: 'warm', label: '暖色', icon: Coffee },
