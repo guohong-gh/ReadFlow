@@ -2,14 +2,13 @@
 
 本地优先的 Windows AI 电子书阅读器。导入时把书复制到安装目录的 `books\`，原始文件不做修改；数据存本机 SQLite；阅读与笔记离线可用，AI 能力按需接入 OpenAI 兼容接口。
 
-当前状态：**阶段 1–5 已完成；阶段 6（测试、兼容、打包、发布准备）已交付 0.9.3 发布候选。四种格式均可阅读、标注、做笔记并接入 OpenAI 兼容 AI；AI 阅读助手已接入真实 DeepSeek（服务商与模型下拉、Key 掩码可查、一键保存并测试、思考模式可关闭），四类划词动作与多轮、停止、存笔记均用真实服务跑通；20 个样本逐一打开 26/26，扩展 E2E 33/33。NSIS 安装包已内置 WebView2 引导程序，并落地真实 CSP；安装包与绿色免安装版已构建，当前 Windows 11 实机完成启动、安装与卸载验证，CSP 下 EPUB 标注回归 12/12。干净 Windows 10/11 验证尚未执行，因此版本保持 0.9.3 候选版，正式 1.0.0 需先完成该验证。**
+当前状态：**0.9.5 已发布（文本定位 P0–P3、导入副本、应用内 GitHub 软件更新）。四种格式均可阅读、标注、做笔记并接入 OpenAI 兼容 AI；文本定位支持全书/本章/书库范围、繁简映射、PDF 矩形高亮与索引缓存、定位历史、结果导出；设置页可检查并下载 `guohong-gh/ReadFlow` 最新 GitHub Release 的 Windows 安装包。干净 Windows 10/11 验证尚未执行，正式 1.0.0 需先完成该验证。**
 
 ## 下载与安装
 
-- NSIS 安装包：[`release/ReadFlow_0.9.3_x64-setup.exe`](release/ReadFlow_0.9.3_x64-setup.exe)（7,790,469 B，内置 WebView2 Evergreen 引导程序）
-- 绿色免安装版：[`release/ReadFlow_0.9.3_x64-portable.zip`](release/ReadFlow_0.9.3_x64-portable.zip)（7,082,055 B，解压后运行 `ReadFlow.exe`）
-- 校验值：[`release/SHA256SUMS.txt`](release/SHA256SUMS.txt)
-- 安装版已内置 WebView2 引导：干净 Windows 10 缺失 Runtime 时会在安装阶段自动补齐。绿色版不含引导，仍依赖系统已有 WebView2 Runtime（Windows 11 通常自带，Windows 10 缺失时需安装微软官方 Evergreen Runtime）。
+- NSIS 安装包：[`ReadFlow_0.9.5_x64-setup.exe`](https://github.com/guohong-gh/ReadFlow/releases/download/v0.9.5/ReadFlow_0.9.5_x64-setup.exe)（7,919,947 B，内置 WebView2 Evergreen 引导程序）
+- 发布页与校验值：<https://github.com/guohong-gh/ReadFlow/releases/tag/v0.9.5>（Release 资产附带 `sha256:b5bdd9b05b3e3130d83eb5ba9e164618394bb608e2f61ebddf677b468a97ff27`）
+- 安装版已内置 WebView2 引导：干净 Windows 10 缺失 Runtime 时会在安装阶段自动补齐。应用内「设置 → 软件更新」默认从本仓库 GitHub Releases 检查并下载后续版本。
 - 安装包未做代码签名，首次运行时 Windows SmartScreen 可能提示“未知发布者”，需用户确认。
 
 ## 已实现（阶段 1–6）
@@ -36,7 +35,7 @@
 - **软件更新（GitHub Releases）**：默认更新源为 [`guohong-gh/ReadFlow`](https://github.com/guohong-gh/ReadFlow)，设置页「软件更新」也可改填其他公开 GitHub 仓库 `owner/repo`（或粘贴完整仓库链接）。点击「检查更新」从 GitHub 最新 Release 获取版本、更新说明与 Windows 安装包，展示发布日期、大小与是否提供 SHA-256；「下载安装包」显示进度并保存到 `%APPDATA%\com.readflow.app\updates\`（仅接受 GitHub Releases HTTPS 链接与 `.exe/.msi`，有 `sha256:` digest 时校验通过才落盘），下载完成后可确认启动安装程序，也可直接打开发布页。手动更新，不做静默后台更新；未签名安装包仍可能触发 SmartScreen；需要仓库已发布带 `.exe/.msi` 的 Release。
 - **持久化**：书籍、分类、收藏、阅读状态、阅读位置、阅读设置、主题、窗口尺寸、标注、定位历史跨进程保留。
 
-暂未实现：滚动/双页模式切换、全文索引与搜索（含笔记 FTS5）、阅读历史与统计、笔记导出/双链、后台自动更新与代码签名；扫描 PDF 只提示无文字层并建议 OCR，不做 OCR；真实 OpenAI 兼容 Provider 需用户凭据复验。文本定位 P0/P1/P2/P3 均已实现；跨书检索不落盘索引（内存优先复用 textcache），AI 辅助需先在设置页配置可用 Key；软件更新需先填写可访问的 GitHub 仓库并联网。
+暂未实现：滚动/双页模式切换、全文索引与搜索（含笔记 FTS5）、阅读历史与统计、笔记导出/双链、后台自动更新与代码签名；扫描 PDF 只提示无文字层并建议 OCR，不做 OCR；真实 OpenAI 兼容 Provider 需用户凭据复验。文本定位 P0/P1/P2/P3 均已实现；跨书检索不落盘索引（内存优先复用 textcache），AI 辅助需先在设置页配置可用 Key；软件更新需联网访问 GitHub，且仓库需发布包含 Windows `.exe` / `.msi` 安装包的 Release。
 
 ## 技术栈
 

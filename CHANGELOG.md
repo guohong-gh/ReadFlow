@@ -48,6 +48,7 @@
 
 ### 验证
 
+- 发布：GitHub Release `v0.9.5` 上传 `ReadFlow_0.9.5_x64-setup.exe`（7,919,947 B，SHA-256 `b5bdd9b05b3e3130d83eb5ba9e164618394bb608e2f61ebddf677b468a97ff27`）；已核对 GitHub API `releases/latest` 返回 `tag_name=v0.9.5`、资产 `digest=sha256:…` 与本地构建一致。
 - `pnpm check`（ESLint + vue-tsc + cargo fmt + clippy -D warnings）通过；`node scripts/check-text-locate.mjs` 38/38 通过（含剪贴板正文判定、繁简映射与偏移回指、繁简互查命中、`parseLocateKeywords` 多格式/去重/无效输入）；`node scripts/check-locate-export.mjs` 5/5 通过（时间格式、书名清洗、默认文件名、Markdown 报告内容、无候选兜底）；`node scripts/check-update.mjs` 6/6 通过（默认更新源、GitHub 仓库链接规范化、非法仓库拒绝、安装包大小格式化、Release 时间解析、更新说明兜底与截断）；`cargo test` 24 项通过（含 `locate_history` 删书清理、`textcache` key 白名单/上限断言、`text_export_write` 3 项与更新模块 5 项：仓库校验、版本比较、安装包选择与 digest 解析、下载 URL/文件名校验、Release 解析）。
 - `scripts/e2e-phase9.mjs`（隔离库）50/50 通过：P0 的工具栏/Ctrl+F 聚焦、Esc、全角半角与标点差异命中、只浏览候选不改进度、TXT mark 闪烁并自动移除、8 字短句 5 条候选、`第2章`/`42%`/`p.3` 跳转、无结果兜底、EPUB CFI 跳章与临时高亮、扫描 PDF 提示、控制台零 error；P1 的定位历史倒序与点击跳转、历史按书隔离、剪贴板自动填入并提示、EPUB 首次建索引出现进度条、EPUB/PDF 文本缓存落盘到 `textcache/` 且结构有效、EPUB 重开复用缓存不重写、PDF 命中矩形闪烁块落在页内并在约 1.2s 后移除；大样本补充：100 页 PDF 首次定位约 0.6s（逐页进度 100）、缓存 100 页含坐标完整落盘、重开复用缓存约 0.33s 且不重写，长章节 EPUB（单章约 6 万字）约 0.27s 命中并出现进度；P2 新增书库范围与 AI 默认关闭、繁体查询命中简体原文、书库范围输入百分比提示、书库命中其他书显示书名并跳转目标书自动定位、AI 提示仅发送大意且无 Key 时报错不崩溃；P3 新增跨书单本读取进度与取消、单本建索引取消不写缓存、扫描 PDF 提示含 OCR、候选复制 Markdown 结果与导出按钮；更新设置页入口、仓库格式校验与 GitHub 链接规范化（不联网调用）。
 - 回归：`e2e-phase4.mjs`（TXT/Markdown）57/57 通过；真实数据库未变化（隔离入口前后校验）。
