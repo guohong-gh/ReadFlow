@@ -33,6 +33,9 @@ interface AppError {
 | `cover_save` | `bookId`, `dataUrl` | `string` | 校验 data URL/大小，写 `covers/{uuid}.png|jpg`，返回绝对路径 |
 | `cover_read` | `path` | `string` | 校验路径必须在 `covers` 目录内，返回 data URL |
 | `cover_delete` | `path` | `void` | 仅删除 `covers` 内文件 |
+| `book_copy` | `bookId`, `sourcePath`, `title` | `CopyInfo` | 把书复制到 `books` 目录（安装目录优先，不可写回退数据目录），返回 `path/dir/location/fellBack` |
+| `book_copy_delete` | `path` | `void` | 仅删除 `books` 目录内文件，越界路径返回 `FORBIDDEN` |
+| `book_dir_info` | — | `BooksDirInfo` | 返回副本目录、位置类型（install/appdata/custom）与安装目录 |
 
 阶段 1 的前端服务直接完成：`book_relocate`（`libraryService.relocateBook`）、缺失检测（`checkMissing`）、删除记录（`removeBook`）。这些不是 Rust 命令，后续如需批量事务再下沉。
 

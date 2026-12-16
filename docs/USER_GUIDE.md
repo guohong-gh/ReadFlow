@@ -33,7 +33,7 @@ ReadFlow 是一个本地电子书阅读器，支持 EPUB、PDF、TXT、Markdown�
 1. 在书架页点击“导入书籍”，选择一个或多个文件。
 2. 支持 `.epub`、`.pdf`、`.txt`、`.md`、`.markdown`。
 3. 导入按 SHA-256 去重；同一文件重复导入会提示“已存在”。
-4. ReadFlow 登记原文件路径，不复制书籍；移动或删除原文件后，书架会标记“文件缺失”。
+4. 导入时会把书复制一份到**软件安装目录的 `books\`**（文件名形如 `书名 [短 ID].epub`），原文件保持原位置、不被修改；之后移动或删除原文件，仍可用副本阅读。安装目录不可写时副本改存 `%APPDATA%\com.readflow.app\books\`，设置页「数据 → 书籍副本目录」可查看与打开。
 5. 在书籍详情中可“重新定位”到新路径；哈希不一致时需要二次确认。
 
 支持情况：
@@ -109,7 +109,7 @@ ReadFlow 是一个本地电子书阅读器，支持 EPUB、PDF、TXT、Markdown�
 
 1. “设置 → 备份与恢复 → 导出备份”。
 2. 选择父目录，ReadFlow 会创建 `ReadFlow 备份 YYYY-MM-DD HH-mm-ss` 文件夹。
-3. 备份包含 SQLite 一致性快照（`VACUUM INTO`）、封面和设置快照，**不包含书籍原文件**；书籍路径会保留，恢复后仍需原文件存在。
+3. 备份包含 SQLite 一致性快照（`VACUUM INTO`）、封面和设置快照，**不包含书籍文件（原文件与 `books\` 副本都不含）**；恢复后仍需要副本或原文件存在。
 4. 备份不包含 API Key（Key 只在 Windows 凭据管理器）。
 
 ### 从备份恢复
@@ -121,7 +121,15 @@ ReadFlow 是一个本地电子书阅读器，支持 EPUB、PDF、TXT、Markdown�
 
 注意：恢复会覆盖当前书架、进度、书签、标注、笔记和 AI 会话；恢复前先导出当前备份。
 
-## 8. 数据、卸载与迁移
+## 8. 软件更新
+
+1. 打开“设置 → 软件更新”，默认更新源已填好 `guohong-gh/ReadFlow`；如需使用自己的 fork，可改填 GitHub 公开仓库 `owner/repo`（例如 `yourname/ReadFlow`，也可直接粘贴 `https://github.com/owner/repo`）。
+2. 点击「检查更新」：从该仓库最新的 GitHub Release 读取版本、发布日期、更新说明和 Windows 安装包（`.exe` / `.msi`）。建议用 `v0.9.5` 这类语义化 tag 命名 Release；安装包文件名可包含 `setup`（优先选择）。
+3. 若发现新版本，点击「下载安装包」下载到 `%APPDATA%\com.readflow.app\updates\`；若 Release 资产提供 `sha256:...` digest 会校验通过才保存，否则界面会标注「未提供 SHA-256 校验值」。
+4. 下载完成后点击「运行安装程序」，确认后启动安装包；安装完成请重新打开 ReadFlow。也可以点「打开发布页」手工下载。
+5. 更新源为公开仓库，需要联网访问 GitHub；安装包未做代码签名，SmartScreen 可能提示“未知发布者”。本版本为手动检查，不会在后台静默安装。
+
+## 9. 数据、卸载与迁移
 
 - 数据目录：`%APPDATA%\com.readflow.app`
 - 数据库：`%APPDATA%\com.readflow.app\readflow.db`（WAL 模式）
@@ -131,28 +139,31 @@ ReadFlow 是一个本地电子书阅读器，支持 EPUB、PDF、TXT、Markdown�
 卸载：
 
 - 先完全退出 ReadFlow（任务管理器确认无 `ReadFlow.exe`），否则 NSIS 卸载可能等待或失败。
-- 安装版从“设置 → 应用”或安装目录的 `uninstall.exe` 卸载；卸载程序只删除程序文件，**不删除 `%APPDATA%\com.readflow.app` 中的数据**。
-- 绿色版直接删除解压目录；数据同样保留在 `%APPDATA%`。
+- 安装版从“设置 → 应用”或安装目录的 `uninstall.exe` 卸载；卸载程序只删除程序文件，**不删除 `%APPDATA%\com.readflow.app` 中的数据**。但安装目录内的 `books\` 副本会随卸载删除，需要保留书籍请先把 `books\` 拷出来。
+- 绿色版直接删除解压目录；数据同样保留在 `%APPDATA%`，`books\` 副本随目录一起删除。
 - 彻底清除数据需手动删除 `%APPDATA%\com.readflow.app`，此操作不可撤销，先导出备份。
 
-迁移到新电脑：复制备份文件夹到新机 → 安装 ReadFlow → 从备份恢复 → 重新定位书籍原文件。书籍文件本身不在备份中。
+迁移到新电脑：把旧机安装目录下的 `books\` 文件夹和备份文件夹一起拷到新机 → 安装 ReadFlow → 把 `books\` 放回新安装目录 → 从备份恢复。备份本身不含书籍文件。
 
-## 9. 常见问题
+## 10. 常见问题
 
 | 现象 | 处理 |
 |---|---|
 | 启动白屏/提示 WebView2 缺失 | 安装微软 Edge WebView2 Evergreen Runtime，重启 |
 | SmartScreen 阻止安装 | 安装包未签名；确认来源后“更多信息 → 仍要运行” |
 | 导入提示“文件损坏或无法读取” | 文件容器损坏或加密；用阅读器/转换工具修复后重试 |
-| 书架显示“文件缺失” | 原文件被移动/删除；详情中重新定位；哈希变化需确认 |
+| 书架显示“文件缺失” | 副本与原文件都找不到；详情中重新定位，或确认 `books\` 未被删除 |
 | 扫描 PDF 无法划词 | 无文本层；当前不支持 OCR，仅阅读 |
 | AI 401/403 | Key 无效或无权限；重新保存 Key |
 | AI 429 | Provider 限流/额度不足；稍后重试或换模型 |
 | AI 超时/连接失败 | 检查网络、Base URL、代理与模型名 |
 | 恢复后没变化 | 恢复需要完全退出再启动；确认重启前未继续写入 |
 | 备份里没有书 | 设计如此：备份只含数据库、封面与设置，书在原路径 |
+| 检查更新提示仓库不存在/无 Release | 默认仓库 `guohong-gh/ReadFlow` 需先发布带 `vX.Y.Z` tag 的 Release（并上传 Windows `.exe/.msi` 安装包）；如填写了其他仓库，确认其为公开仓库且已有 Release；GitHub API 限流时稍后再试 |
+| 更新下载校验失败 | Release 的 `digest` 与下载内容不一致，已自动删除文件；稍后重试或到发布页手动下载并核对 SHA-256 |
+| 软件更新无可用安装包 | Release 未上传 `.exe` / `.msi`，点「打开发布页」手动下载 Windows 安装包 |
 
-## 10. 版本与反馈
+## 11. 版本与反馈
 
 0.9.3 是发布候选：功能、测试与打包已完成，安装包已内置 WebView2 引导、CSP 已生效并在生产版通过 EPUB 标注回归；AI 阅读助手已接入真实 DeepSeek（服务商/模型下拉 + 单一保存并测试 + 思考模式可关闭），提问/解释/翻译/总结、多轮追问、停止生成与存笔记均已跑通。但干净 Windows 10/11、真正缺少 WebView2 的机器与旧版 WebView2 尚未验证。完整测试证据见 `docs/PHASE8_REPORT.md`，已知限制见 `docs/KNOWN_ISSUES.md`。
 

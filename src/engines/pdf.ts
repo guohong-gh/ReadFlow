@@ -7,8 +7,17 @@ import type {
   ReaderStyle,
   ReaderTocItem,
 } from '@/types';
-import type { OpenPdfOptions, ReaderEngine } from '@/engines/reader';
+import type { OpenPdfOptions, LocateHit, LocateOptions, ReaderEngine } from '@/engines/reader';
 import { createLocalPdfTransport } from '@/engines/pdfRange';
+import {
+  createTextIndex,
+  excerptAround,
+  rawSpan,
+  searchIndex,
+  type LocateMatch,
+  type TextIndex,
+} from '@/services/textLocate';
+import { readTextCache, writeTextCache } from '@/services/textCache';
 
 type PdfModule = typeof import('pdfjs-dist');
 type TextLayerCtor = new (options: {
@@ -49,6 +58,111 @@ function pageTarget(target?: string): number | null {
   if (!match) return null;
   const value = Number.parseInt(match[1], 10);
   return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/** 归一化到页面宽高的矩形（0~1），与标注 locator 的 rect 同口径。 */
+interface NormRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** 单页里的一个文本 item：字符区间 + 归一化包围盒（旋转文本为 null，只跳页不闪烁）。 */
+interface PageItem {
+  start: number;
+  end: number;
+  rect: NormRect | null;
+}
+
+/** 单页文本与每个 item 的字符区间、坐标；定位命中时据此换算闪烁矩形。 */
+interface PageText {
+  text: string;
+  items: PageItem[];
+}
+
+/** 把 pdf.js 的文本 item 包围盒换算成页面归一化矩形（原点左上，y 向下）。 */
+function itemRect(item: { transform?: number[]; width?: number }, pageWidth: number, pageHeight: number): NormRect | null {
+  const t = item.transform;
+  if (!t || t.length < 6) return null;
+  const [a, b, c, d, e, f] = t;
+  // 旋转/斜切文本（|b| 或 |c| 明显非零）或倒置文本不做矩形，避免高亮错位。
+  if (Math.abs(b) > 0.01 || Math.abs(c) > 0.01 || a <= 0 || d <= 0) return null;
+  const width = item.width ?? 0;
+  if (!Number.isFinite(width) || width <= 0) return null;
+  // PDF 用户坐标原点在左下、y 向上；d 是字号高度，框体从基线向上约一个字高、向下留一点降部。
+  const height = d * 1.1;
+  const left = e;
+  const top = pageHeight - (f + d);
+  const x = left / pageWidth;
+  const y = top / pageHeight;
+  const w = width / pageWidth;
+  const h = height / pageHeight;
+  if (![x, y, w, h].every(Number.isFinite)) return null;
+  return { x, y, w, h };
+}
+
+/** 把 pdf.js 单页文本内容按坐标拼成纯文本，并记录每个 item 的字符区间与矩形。 */
+function assemblePageText(
+  content: Awaited<ReturnType<PDFPageProxy['getTextContent']>>,
+  viewport: { width: number; height: number },
+): PageText {
+  const pageWidth = viewport.width || 1;
+  const pageHeight = viewport.height || 1;
+  let text = '';
+  let lastX: number | null = null;
+  let lastY: number | null = null;
+  const items: PageItem[] = [];
+  for (const raw of content.items) {
+    const item = raw as { str?: string; transform?: number[]; width?: number; hasEOL?: boolean };
+    const value = item.str;
+    if (typeof value !== 'string' || !value) continue;
+    const transform = item.transform;
+    const x = transform ? transform[4] : null;
+    const y = transform ? transform[5] : null;
+    const font = transform ? Math.abs(transform[3]) || Math.hypot(transform[2], transform[3]) || 10 : 10;
+    if (text && y !== null && lastY !== null) {
+      if (Math.abs(y - lastY) > font * 0.5) text += '\n';
+      else if (x !== null && lastX !== null && x - lastX > font * 0.16) text += ' ';
+    }
+    items.push({ start: text.length, end: text.length + value.length, rect: itemRect(item, pageWidth, pageHeight) });
+    text += value;
+    lastY = y;
+    lastX = x !== null ? x + (item.width ?? 0) : null;
+    if (item.hasEOL) {
+      text += '\n';
+      lastX = null;
+    }
+  }
+  return { text, items };
+}
+
+/** 合并同一行里相邻或重叠的矩形，让闪烁高亮连成一段而不是碎块。 */
+function mergeRects(input: NormRect[]): NormRect[] {
+  const sorted = [...input].sort((a, b) => a.y - b.y || a.x - b.x);
+  const out: NormRect[] = [];
+  for (const rect of sorted) {
+    const last = out[out.length - 1];
+    const sameLine = last && Math.abs(rect.y - last.y) <= Math.max(last.h, rect.h) * 0.5;
+    const touching = last && rect.x <= last.x + last.w + 0.004;
+    if (last && sameLine && touching) {
+      const right = Math.max(last.x + last.w, rect.x + rect.w);
+      const bottom = Math.max(last.y + last.h, rect.y + rect.h);
+      last.w = right - last.x;
+      last.h = bottom - last.y;
+      last.y = Math.min(last.y, rect.y);
+    } else {
+      out.push({ ...rect });
+    }
+  }
+  return out;
+}
+
+/** 校验缓存里读出的矩形字段是否完整。 */
+function isNormRect(value: unknown): value is NormRect {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  return ['x', 'y', 'w', 'h'].every((key) => typeof record[key] === 'number' && Number.isFinite(record[key] as number));
 }
 
 interface PageSlot {
@@ -101,6 +215,15 @@ class PdfReader implements ReaderEngine {
   private raf = 0;
   private queue: number[] = [];
   private draining = false;
+  private readonly pageTexts = new Map<number, PageText>();
+  private readonly pageIndexes = new Map<number, TextIndex>();
+  private textLayerKnown: boolean | null = null;
+  private locateToken = 0;
+  private flashEls: HTMLElement[] = [];
+  private flashTimer = 0;
+  private readonly cacheKey: string | null;
+  private cacheLoaded = false;
+  private cacheDirty = false;
 
   constructor(
     doc: PDFDocumentProxy,
@@ -110,6 +233,7 @@ class PdfReader implements ReaderEngine {
     scale: number,
     TextLayerClass: TextLayerCtor,
     initialPage: number,
+    cacheKey: string | null = null,
   ) {
     this.doc = doc;
     this.task = task;
@@ -119,6 +243,7 @@ class PdfReader implements ReaderEngine {
     this.scale = clamp(scale, MIN_ZOOM, MAX_ZOOM);
     this.firstWidth = 595;
     this.firstHeight = 842;
+    this.cacheKey = cacheKey;
 
     this.scrollEl = document.createElement('div');
     this.scrollEl.className = 'pdf-scroll';
@@ -588,6 +713,7 @@ class PdfReader implements ReaderEngine {
 
   async hasText(): Promise<boolean> {
     if (this.destroyed) return false;
+    if (this.textLayerKnown !== null) return this.textLayerKnown;
     const end = Math.min(this.totalPages, 3);
     for (let pageNumber = 1; pageNumber <= end; pageNumber += 1) {
       try {
@@ -597,12 +723,239 @@ class PdfReader implements ReaderEngine {
           const text = (item as { str?: string }).str;
           return typeof text === 'string' && text.trim().length > 0;
         });
-        if (hasText) return true;
+        if (hasText) {
+          this.textLayerKnown = true;
+          return true;
+        }
       } catch {
         /* 某一页解析失败不阻断整体判断，继续检查下一页。 */
       }
     }
+    this.textLayerKnown = false;
     return false;
+  }
+
+  /**
+   * 按 PDF.js 返回的 item 顺序拼装单页文本：同一行内按坐标补空格，跨行补换行。
+   * 保留每个 item 的字符区间，P1 做矩形高亮时可直接复用。
+   */
+  private async pageText(page: number): Promise<PageText | null> {
+    const cached = this.pageTexts.get(page);
+    if (cached) return cached;
+    try {
+      const proxy = await this.getPage(page - 1);
+      const content = await proxy.getTextContent();
+      const viewport = proxy.getViewport({ scale: 1 });
+      const payload = assemblePageText(content, viewport);
+      this.pageTexts.set(page, payload);
+      if (this.cacheKey) this.cacheDirty = true;
+      return payload;
+    } catch {
+      return null;
+    }
+  }
+
+  private async pageIndex(page: number): Promise<TextIndex | null> {
+    const cached = this.pageIndexes.get(page);
+    if (cached) return cached;
+    const payload = await this.pageText(page);
+    if (!payload || !payload.text.trim()) return null;
+    const index = createTextIndex(payload.text);
+    this.pageIndexes.set(page, index);
+    return index;
+  }
+
+  /** 本章（目录项区间）覆盖的页码；无目录时退化为全书。 */
+  private chapterPageRange(): { start: number; end: number } {
+    const page = clamp(this.currentPage, 1, this.totalPages);
+    const chapter = this.chapterFor(page);
+    const start = chapter?.page ?? 1;
+    const next = this.toc.find((item) => typeof item.page === 'number' && item.page > start);
+    const end = next?.page ? Math.min(this.totalPages, next.page - 1) : this.totalPages;
+    return { start: clamp(start, 1, this.totalPages), end: Math.max(start, end) };
+  }
+
+  private hitForPage(page: number, index: TextIndex, match: LocateMatch): LocateHit {
+    const span = rawSpan(index.raw, index.norm, match.start, match.end);
+    const excerpt = excerptAround(index.raw, span.start, span.end, 24);
+    return {
+      target: `page:${page}`,
+      chapterTitle: this.chapterFor(page)?.label ?? null,
+      percent: this.percentFor(page),
+      excerpt: excerpt.text,
+      excerptSpan: { start: excerpt.matchStart, end: excerpt.matchEnd },
+      score: match.score,
+      exact: match.exact,
+      span,
+      page,
+    };
+  }
+
+  async locateText(query: string, options: LocateOptions): Promise<LocateHit[]> {
+    if (this.destroyed) return [];
+    if (!(await this.hasText())) {
+      throw { code: 'UNSUPPORTED_NO_TEXT_LAYER', message: '该 PDF 没有文字层，暂不支持文本定位' };
+    }
+    if (options.signal?.aborted) return [];
+    await this.ensureCacheLoaded();
+    if (this.destroyed) return [];
+    const token = ++this.locateToken;
+    const limit = options.limit ?? 5;
+    const range = options.scope === 'chapter' ? this.chapterPageRange() : { start: 1, end: this.totalPages };
+    const found: Array<{ hit: LocateHit; score: number }> = [];
+    const nearMisses: Array<{ hit: LocateHit; score: number }> = [];
+    const total = Math.max(0, range.end - range.start + 1);
+    let done = 0;
+    options.onProgress?.(0, total);
+    for (let page = range.start; page <= range.end; page += 1) {
+      if (this.destroyed || token !== this.locateToken) return [];
+      if (options.signal?.aborted) return [];
+      let index = this.pageIndexes.get(page) ?? null;
+      if (!index) index = await this.pageIndex(page);
+      if (options.signal?.aborted) return [];
+      done += 1;
+      if (token !== this.locateToken) return [];
+      options.onProgress?.(done, total);
+      options.onDetail?.(`正在读取第 ${page} / ${this.totalPages} 页`);
+      if (!index) continue;
+      const outcome = searchIndex(index, query, { limit });
+      for (const match of outcome.matches) {
+        found.push({ hit: this.hitForPage(page, index, match), score: match.score });
+      }
+      for (const match of outcome.nearMisses) {
+        nearMisses.push({ hit: this.hitForPage(page, index, match), score: match.score });
+      }
+      // 每 8 页让出一次主线程，保证取消按钮与进度重绘可响应。
+      if (done % 8 === 0) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+    if (options.signal?.aborted) return [];
+    // 全书范围搜完后把新抽取的页文本 + item 坐标落盘，下次打开直接读。
+    if (options.scope === 'book' && !this.destroyed) void this.saveCache();
+    // P0 只做页码级定位，按分数取前 N 条。
+    const rank = (items: Array<{ hit: LocateHit; score: number }>, size: number) =>
+      items
+        .sort((a, b) => b.score - a.score || (a.hit.page ?? 0) - (b.hit.page ?? 0))
+        .slice(0, size)
+        .map((item) => item.hit);
+    if (found.length) return rank(found, limit);
+    // 无命中时给面板 3 条最相近页面，提示可能是译本或 OCR 差异。
+    return rank(nearMisses, 3).map((hit) => ({ ...hit, nearMiss: true }));
+  }
+
+  async locatePercent(percent: number): Promise<LocateHit | null> {
+    if (this.destroyed) return null;
+    const clamped = Math.min(1, Math.max(0, percent));
+    const page = clamp(Math.round(clamped * Math.max(0, this.totalPages - 1)) + 1, 1, this.totalPages);
+    await this.display(`page:${page}`);
+    return {
+      target: `page:${page}`,
+      chapterTitle: this.chapterFor(page)?.label ?? null,
+      percent: this.percentFor(page),
+      excerpt: '',
+      score: 1,
+      exact: true,
+      page,
+    };
+  }
+
+  /** 按命中区间换算闪烁矩形：取页内文本 item 坐标，同行的相邻块合并后临时画在页面上，1.2s 后移除。 */
+  flash(hit: LocateHit): void {
+    if (this.destroyed || !hit.page || !hit.span) return;
+    this.clearFlash();
+    const slot = this.slots[hit.page - 1];
+    if (!slot || !slot.rendered) return;
+    const rects = this.rectsForSpan(hit.page, hit.span);
+    if (!rects.length) return;
+    for (const rect of rects) {
+      const el = document.createElement('div');
+      el.className = 'reader-pdf-locate-flash';
+      el.style.left = `${clamp(rect.x, 0, 1) * 100}%`;
+      el.style.top = `${clamp(rect.y, 0, 1) * 100}%`;
+      el.style.width = `${clamp(rect.w, 0, 1) * 100}%`;
+      el.style.height = `${clamp(rect.h, 0, 1) * 100}%`;
+      slot.highlightLayerEl.appendChild(el);
+      this.flashEls.push(el);
+    }
+    this.flashTimer = window.setTimeout(() => this.clearFlash(), 1200);
+  }
+
+  private clearFlash(): void {
+    if (this.flashTimer) {
+      window.clearTimeout(this.flashTimer);
+      this.flashTimer = 0;
+    }
+    for (const el of this.flashEls) el.remove();
+    this.flashEls = [];
+  }
+
+  /** 把页内字符区间映射到文本 item 的归一化矩形，并按字符比例裁剪不完整的 item。 */
+  private rectsForSpan(page: number, span: { start: number; end: number }): NormRect[] {
+    const payload = this.pageTexts.get(page);
+    if (!payload) return [];
+    const rects: NormRect[] = [];
+    for (const item of payload.items) {
+      if (!item.rect || item.end <= span.start || item.start >= span.end) continue;
+      const length = item.end - item.start;
+      if (length <= 0) continue;
+      const from = Math.max(0, span.start - item.start);
+      const to = Math.min(length, span.end - item.start);
+      if (to <= from) continue;
+      const r = item.rect;
+      const ratioFrom = from / length;
+      const ratioTo = to / length;
+      rects.push({
+        x: r.x + r.w * ratioFrom,
+        y: r.y,
+        w: Math.max(0.002, r.w * (ratioTo - ratioFrom)),
+        h: r.h,
+      });
+    }
+    return mergeRects(rects);
+  }
+
+  /** 首次定位时尝试读磁盘缓存（textcache/<key>.json）；损坏或缺失按未命中处理。 */
+  private async ensureCacheLoaded(): Promise<void> {
+    if (this.cacheLoaded || !this.cacheKey) return;
+    this.cacheLoaded = true;
+    const raw = await readTextCache(this.cacheKey);
+    if (!raw || this.destroyed) return;
+    try {
+      const stored = JSON.parse(raw) as { v?: unknown; pages?: unknown };
+      if (stored?.v !== 1 || !Array.isArray(stored.pages)) return;
+      for (const entry of stored.pages as Array<{ page?: unknown; text?: unknown; items?: unknown }>) {
+        const page = entry?.page;
+        if (typeof page !== 'number' || !Number.isInteger(page) || page < 1 || page > this.totalPages) continue;
+        if (this.pageTexts.has(page) || typeof entry.text !== 'string') continue;
+        const items: PageItem[] = [];
+        if (Array.isArray(entry.items)) {
+          for (const rawItem of entry.items as Array<{ start?: unknown; end?: unknown; rect?: unknown }>) {
+            if (typeof rawItem?.start !== 'number' || typeof rawItem?.end !== 'number') continue;
+            items.push({
+              start: rawItem.start,
+              end: rawItem.end,
+              rect: isNormRect(rawItem.rect) ? { ...rawItem.rect } : null,
+            });
+          }
+        }
+        this.pageTexts.set(page, { text: entry.text, items });
+      }
+    } catch {
+      /* 缓存损坏：忽略，按未命中重建 */
+    }
+  }
+
+  /** 把已抽取的页文本与 item 坐标写入磁盘缓存；写失败静默忽略。 */
+  private async saveCache(): Promise<void> {
+    if (!this.cacheKey || !this.cacheDirty || this.destroyed) return;
+    this.cacheDirty = false;
+    const pages = Array.from(this.pageTexts.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([page, payload]) => ({
+        page,
+        text: payload.text,
+        items: payload.items.map((item) => ({ start: item.start, end: item.end, rect: item.rect })),
+      }));
+    await writeTextCache(this.cacheKey, JSON.stringify({ v: 1, pages }));
   }
 
   async display(target?: string): Promise<void> {
@@ -683,6 +1036,10 @@ class PdfReader implements ReaderEngine {
   async destroy(): Promise<void> {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.locateToken += 1;
+    this.clearFlash();
+    this.pageTexts.clear();
+    this.pageIndexes.clear();
     this.epoch += 1;
     this.queue = [];
     this.observer.disconnect();
@@ -774,10 +1131,94 @@ export async function openPdf(options: OpenPdfOptions): Promise<{
     options.initialLocator?.format === 'pdf' && typeof options.initialLocator.page === 'number'
       ? clamp(Math.round(options.initialLocator.page), 1, doc.numPages)
       : 1;
-  const pdf = new PdfReader(doc, task, options.container, toc, options.initialZoom, pdfjs.TextLayer as TextLayerCtor, initialPage);
+  const pdf = new PdfReader(doc, task, options.container, toc, options.initialZoom, pdfjs.TextLayer as TextLayerCtor, initialPage, options.cacheKey ?? null);
   return { engine: pdf, render: () => pdf.render() };
 }
 
 export const PDF_DEFAULT_ZOOM = DEFAULT_ZOOM;
 export const PDF_MIN_ZOOM = MIN_ZOOM;
 export const PDF_MAX_ZOOM = MAX_ZOOM;
+
+export interface ExtractedPdfText {
+  page: number;
+  text: string;
+}
+
+/**
+ * 跨书定位用：脱离阅读容器提取整本 PDF 的纯文本。
+ * 优先读 textcache（与阅读页同一缓存键与格式），未命中时逐页抽取并回写缓存；
+ * 缓存里同时保留 item 坐标，后续打开这本书做定位/闪烁时可直接复用。
+ */
+export async function extractPdfBookText(
+  data: ArrayBuffer,
+  options: {
+    cacheKey?: string | null;
+    onProgress?: (done: number, total: number) => void;
+    /** 跨书检索取消标记：每页开始前检查，已取消则中止且不写缓存 */
+    signal?: { aborted: boolean };
+  } = {},
+): Promise<ExtractedPdfText[]> {
+  const cacheKey = options.cacheKey ?? null;
+  if (cacheKey) {
+    const raw = await readTextCache(cacheKey);
+    if (raw) {
+      try {
+        const stored = JSON.parse(raw) as { v?: unknown; pages?: unknown };
+        if (stored?.v === 1 && Array.isArray(stored.pages)) {
+          const pages: ExtractedPdfText[] = [];
+          for (const entry of stored.pages as Array<{ page?: unknown; text?: unknown }>) {
+            if (typeof entry?.page === 'number' && typeof entry.text === 'string') {
+              pages.push({ page: entry.page, text: entry.text });
+            }
+          }
+          if (pages.length) {
+            pages.sort((a, b) => a.page - b.page);
+            options.onProgress?.(pages.length, pages.length);
+            return pages;
+          }
+        }
+      } catch {
+        /* 缓存损坏按未命中重建 */
+      }
+    }
+  }
+  const pdfjs = await loadPdfjs();
+  const task = pdfjs.getDocument({
+    data,
+    useSystemFonts: true,
+    cMapUrl: `${import.meta.env.BASE_URL}pdfjs/cmaps/`,
+    cMapPacked: true,
+    standardFontDataUrl: `${import.meta.env.BASE_URL}pdfjs/standard_fonts/`,
+  });
+  try {
+    const doc = await task.promise;
+    const total = doc.numPages;
+    const pages: ExtractedPdfText[] = [];
+    const cachedPages: Array<{ page: number; text: string; items: PageItem[] }> = [];
+    options.onProgress?.(0, total);
+    for (let pageNumber = 1; pageNumber <= total; pageNumber += 1) {
+      if (options.signal?.aborted) {
+        throw { code: 'LOCATE_ABORTED', message: '已取消检索' };
+      }
+      const page = await doc.getPage(pageNumber);
+      const content = await page.getTextContent();
+      const payload = assemblePageText(content, page.getViewport({ scale: 1 }));
+      pages.push({ page: pageNumber, text: payload.text });
+      cachedPages.push({ page: pageNumber, text: payload.text, items: payload.items });
+      options.onProgress?.(pageNumber, total);
+    }
+    if (options.signal?.aborted) {
+      throw { code: 'LOCATE_ABORTED', message: '已取消检索' };
+    }
+    if (cacheKey) {
+      await writeTextCache(cacheKey, JSON.stringify({ v: 1, pages: cachedPages }));
+    }
+    return pages;
+  } finally {
+    try {
+      await task.destroy();
+    } catch {
+      /* 已销毁 */
+    }
+  }
+}

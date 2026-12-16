@@ -6,8 +6,35 @@
 
 ### 新增
 
+- 导入即复制副本：书复制到**软件安装目录的 `books\`**（绿色版为 `ReadFlow.exe` 同级，开发模式为仓库根），文件名 `书名 [短 ID].ext`；阅读、缺失检查、删除都以副本为准，原文件移动或删除后仍可阅读。安装目录不可写时回退到 `%APPDATA%\com.readflow.app\books\` 并在导入结果提示；`READFLOW_BOOKS_DIR` 可指定其它盘。
+- 迁移 v3 新增 `books.storage_path`；升级后首次打开书架会为没有副本的旧书后台补建，设置页「数据」显示当前副本目录与位置。
+- 新增 Rust 命令 `book_copy` / `book_copy_delete` / `book_dir_info`，删除只允许 `books\` 内文件（越界返回 `FORBIDDEN`）。
 - 持久化运行日志：JSON Lines 写入 `%LOCALAPPDATA%\com.readflow.app\logs\readflow.log`，2 MB 滚动保留 3 份；前端未捕获异常、Vue 错误和阅读器打开失败落盘，Key/token 字段脱敏。
 - PDF 按需读取：新增 `book_read_range` 与 `PDFDataRangeTransport`，打开和封面提取只读取需要的字节区间，单次上限 64MB。
+- 阅读页新增**文本定位（P0）**：工具栏「定位」（`MapPin`）或 `Ctrl/Cmd+F` 打开面板，粘贴在别处看到的原文即可在本书内找到并跳转，命中处闪烁高亮 1.2s；支持全书/本章切换，并可直接输入 `第12章`、`42%`、`p.120` 跳转。
+  - 新增 `src/services/textLocate.ts`：NFKC + 去零宽 + 空白归一 + 连字符断词 + 引号/破折号归一，并保留「归一化字符 → 原文码元」映射；三轮匹配（整段精确 → 分片 ≥10 字 → 命中点 ±300 字 LCS 近似 ≥0.6）+ 打分合并 Top5，无命中回退 3 条最相近段落。
+  - 引擎新增可选 `locateText` / `locatePercent` / `flash`：TXT/Markdown 用块偏移 `offset:N`，EPUB 用 `cfiFromRange` 得到 CFI（失败回退章节 href），PDF 落到 `page:N`；PDF 无文字层返回 `UNSUPPORTED_NO_TEXT_LAYER`。
+  - 纯本地计算，不写标注、不改书、不联网、不新增依赖与数据库迁移。
+- 文本定位 **P1**：
+  - PDF 命中处**矩形闪烁**：按页内文本 item 归一化坐标裁剪命中区间并合并同行相邻块，`.reader-pdf-locate-flash` 画在既有高亮层上，约 1.2s 后移除，不写标注、不落库。
+  - 首次建索引**进度条**：`LocateOptions.onProgress(done, total)`（PDF 按页、EPUB 按章），面板显示 `role="progressbar"` 进度与 `done / total` 文案，完成或取消即清除。
+  - **文本缓存落盘**：PDF 页文本 + item 坐标、EPUB 分章纯文本写入 `%APPDATA%\<id>\textcache\`（`app_data_dir/textcache/`，与 `covers/` 同级，不纳入备份）；缓存键 `${format}-v1-${bookId}-${contentHash 前 12 位}`，二次定位直接复用、不重写；损坏或缺失按未命中重建。新增 Rust 命令 `textcache_read` / `textcache_write` / `textcache_delete`（key 走 `sanitize_id` 白名单，单文件上限 64MB，先写临时文件再改名）；设计稿「无 Rust 新命令」只对 P0 成立，P1 缓存落盘需独立命令。
+  - **定位历史**：迁移 v4 新增 `locate_history` 表（按书保存最近 5 条，同输入去重后插入并裁剪；删书时 `delete_book_record_tx` 显式清理）；面板空闲态显示「最近定位」，点击一条即填回输入重新定位，历史按书隔离。
+  - **剪贴板自动填入**：`looksLikeProse` 纯函数过滤链接/JSON/HTML/短词后，面板打开且输入为空时读取剪贴板填入并提示「已从剪贴板自动填入」；读取被拒绝静默跳过。
+- 文本定位 **P2**：
+  - **繁简/异体字映射**：新增 `src/services/hanzi.ts`，内置从 OpenCC 官方 `TSCharacters.txt`（Apache-2.0）筛选的 3221 条单字繁/异体→简映射，接入 `normalizeWithMap`（保持原文偏移回指）；无新增依赖、不联网，繁体查询可命中简体原文。
+  - **跨书定位**：面板范围增加「书库」（书库其他书，自动排除当前书；只接受原文匹配，输入章节/百分比/页码会明确提示切回全书/本章）。新增 `src/services/crossBookLocate.ts` 与 `extractEpubBookText` / `extractPdfBookText`：TXT/MD 直接读文本、EPUB 不挂 DOM 抽纯文本、PDF 复用 `assemblePageText` 与 textcache，内存 LRU 最多 6 本、不写数据库；超限逐本跳过并汇总提示（TXT/MD 32MB、EPUB 256MB、PDF 512MB；PDF 256–512MB 因整书读取上限提示改书内定位）。候选显示书名，点击路由到 `/read/:id?locate=…` 打开目标书并自动定位闪烁。
+  - **AI 辅助大意定位**：新增 `src/services/locateAi.ts` 与 `parseLocateKeywords`；面板开关默认关闭且每次打开重置，勾选后复用现有 AI 设置/SSE 把用户输入的**大意描述（≤1000 字）**转成最多 5 个关键词，再按当前范围在本机匹配（书库范围复用跨书检索）。**隐私边界**：现有 AI 为云端 DeepSeek/自定义服务，仅发送用户输入的大意描述，不发送书名、作者、书籍正文或阅读位置；书籍内容不出本机。无 Key/无关键词/取消分别给出明确错误码与文案。
+- 文本定位 **P3**：
+  - **定位结果复制/导出**：新增 `src/services/locateExport.ts` 生成 Markdown 报告（书籍、查询、范围、时间、AI 关键词、跳过说明、候选与近似段落），面板结果区提供「复制结果」与「导出 .md」；导出经系统保存对话框 + 新增 Rust 命令 `text_export_write(path, content)`（`src-tauri/src/text_export.rs`，仅允许 `.md/.markdown/.txt`、≤2MB、父目录不存在自动创建）。
+  - **扫描版 PDF 提示**：无文字层时明确提示「该 PDF 没有文字层（扫描版），暂不支持文本定位。可先用外部 OCR 工具生成带文字层的 PDF 后再试。」；跨书跳过原因同步建议先 OCR。
+  - **跨书检索进度细化与取消**：进度条下方显示当前书名与按章/按页读取进度（`onDetail` 80ms 节流），每本书之间用 `setTimeout(0)` 让出主线程；面板新增「取消」按钮，取消即提示「已取消本次定位。」并清空进度；`extractEpubBookText` / `extractPdfBookText` 支持 `signal` 中止，逐章/逐页检查后提前退出且不写文本缓存；面板每次打开重置范围与 AI 辅助开关。
+  - **单本建索引进度与取消**：`LocateOptions` 新增 `onDetail` / `signal`，PDF 逐页、EPUB 逐章显示当前读取位置并每 8 页/8 章让出主线程；单本首次建索引可点「取消」中止，`buildBookText` 与 PDF 页循环检查 `signal`，取消后抛 `LOCATE_ABORTED` 且不写文本缓存。
+- 应用内更新 **（GitHub Releases，手动检查）**：
+  - 设置页新增「软件更新」：默认更新源为 `guohong-gh/ReadFlow`，也可改填 GitHub 公开仓库 `owner/repo`（支持粘贴完整 GitHub 链接，保存到 `settings.json` 的 `updateRepo`），点击「检查更新」由 Rust `update_check` 请求 `api.github.com/repos/{repo}/releases/latest`，比较当前版本与最新正式版 tag，展示发布日期、更新说明、安装包名称/大小与是否提供 SHA-256，并可「打开发布页」。
+  - 「下载安装包」由 Rust `update_download` 流式下载到 `%APPDATA%\com.readflow.app\updates\`，通过 `update://progress` 事件显示进度与百分比；下载地址只允许 HTTPS `github.com/{repo}/releases/download/...`，重定向仅允许 GitHub 相关域名，文件名只接受 `.exe/.msi`，上限 512MB；若 Release 资产提供 `sha256:` digest 则下载后校验通过才落盘，否则提示未提供校验值。
+  - 下载完成后经确认调用 `update_open_installer` 启动更新目录内的安装包（仅允许 `updates/` 内的 `.exe/.msi`）；不做静默后台自动更新，也不校验代码签名（NSIS 安装包仍可能触发 SmartScreen 未知发布者提示）。
+  - 复用现有 `reqwest` / `futures-util` / `sha2`，未新增前端或 Rust 依赖、未改数据库迁移与版本号。
 
 ### 变更
 
@@ -15,6 +42,16 @@
 - EPUB 全量读取上限调整为 256MB，TXT/Markdown 维持 32MB；超限文件在导入检查阶段提前拒绝。
 - AI Base URL 远程地址强制 HTTPS；仅本机、回环与私网地址允许 HTTP。
 - 删除未使用的 `reading_sessions` 表；迁移 v2 清理旧库，删除书籍时不再执行无效清理。
+- 文本定位的百分比与页脚同一口径：TXT 按滚动比例（候选百分比也按命中块在滚动高度中的位置估算），EPUB 优先位置表，PDF 按页码，跳转后页脚数值与 toast 一致。
+- 迁移 v4 新增 `locate_history` 表；`app_data_dir/textcache/` 为纯缓存目录，不纳入备份，恢复后按需重建；`db_ops::delete_book_record_tx` 删书时同步清理定位历史。
+- 跨书跳转时 `App.vue` 的阅读页容器按 `bookId` 重新挂载，避免同一 ReaderView 实例残留上一本书引擎；`textCacheKey` 抽到 `src/services/textCache.ts` 供阅读页与跨书检索共用；`tsconfig.json` 开启 `allowImportingTsExtensions` 以支持 `textLocate.ts` 相对导入 `./hanzi.ts`（Node 算法脚本直接导入 TS）。
+
+### 验证
+
+- `pnpm check`（ESLint + vue-tsc + cargo fmt + clippy -D warnings）通过；`node scripts/check-text-locate.mjs` 38/38 通过（含剪贴板正文判定、繁简映射与偏移回指、繁简互查命中、`parseLocateKeywords` 多格式/去重/无效输入）；`node scripts/check-locate-export.mjs` 5/5 通过（时间格式、书名清洗、默认文件名、Markdown 报告内容、无候选兜底）；`node scripts/check-update.mjs` 6/6 通过（默认更新源、GitHub 仓库链接规范化、非法仓库拒绝、安装包大小格式化、Release 时间解析、更新说明兜底与截断）；`cargo test` 24 项通过（含 `locate_history` 删书清理、`textcache` key 白名单/上限断言、`text_export_write` 3 项与更新模块 5 项：仓库校验、版本比较、安装包选择与 digest 解析、下载 URL/文件名校验、Release 解析）。
+- `scripts/e2e-phase9.mjs`（隔离库）50/50 通过：P0 的工具栏/Ctrl+F 聚焦、Esc、全角半角与标点差异命中、只浏览候选不改进度、TXT mark 闪烁并自动移除、8 字短句 5 条候选、`第2章`/`42%`/`p.3` 跳转、无结果兜底、EPUB CFI 跳章与临时高亮、扫描 PDF 提示、控制台零 error；P1 的定位历史倒序与点击跳转、历史按书隔离、剪贴板自动填入并提示、EPUB 首次建索引出现进度条、EPUB/PDF 文本缓存落盘到 `textcache/` 且结构有效、EPUB 重开复用缓存不重写、PDF 命中矩形闪烁块落在页内并在约 1.2s 后移除；大样本补充：100 页 PDF 首次定位约 0.6s（逐页进度 100）、缓存 100 页含坐标完整落盘、重开复用缓存约 0.33s 且不重写，长章节 EPUB（单章约 6 万字）约 0.27s 命中并出现进度；P2 新增书库范围与 AI 默认关闭、繁体查询命中简体原文、书库范围输入百分比提示、书库命中其他书显示书名并跳转目标书自动定位、AI 提示仅发送大意且无 Key 时报错不崩溃；P3 新增跨书单本读取进度与取消、单本建索引取消不写缓存、扫描 PDF 提示含 OCR、候选复制 Markdown 结果与导出按钮；更新设置页入口、仓库格式校验与 GitHub 链接规范化（不联网调用）。
+- 回归：`e2e-phase4.mjs`（TXT/Markdown）57/57 通过；真实数据库未变化（隔离入口前后校验）。
+- 未验证：500 页 PDF 与 300 章 EPUB 的首次建索引耗时（已用 100 页 PDF / 6 万字单章样本验证量级，可自造 500 页 / 300 章样本复现）；64MB 缓存上限的实际写入拦截（仅有常量与单测）；真实系统剪贴板权限弹窗下的自动填入（E2E 用页面内 stub `navigator.clipboard.readText` 验证逻辑分支）；真实 AI Key 下的大意→关键词→定位成功链路（隔离 E2E 仅验证默认关闭、隐私提示与无 Key 报错，需在设置页配置可用 Key 后手工或连网复验）；PDF 256–512MB 跨书检索（受 `book_read_file` 256MB 上限限制，已明确提示改书内定位，未造超大样本验证）；真实系统保存对话框下的定位结果导出（E2E 只验证按钮与复制，`text_export_write` 由 Rust 单测覆盖）；真实 GitHub 公开仓库的 `update_check` / `update_download` / 安装包启动全链路（需用户配置实际仓库并联网；当前由 Rust 单测覆盖解析、版本比较、资产选择、URL 与 SHA-256 校验逻辑，前端 E2E 覆盖设置页与仓库格式校验）；GitHub Release 未提供 `digest` 时的完整性确认与真实 NSIS 覆盖安装（未签名包仍会触发 SmartScreen）；`pnpm check` 不含上述 e2e，需单独运行。
 
 ### 安全
 

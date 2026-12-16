@@ -1,7 +1,7 @@
 # ReadFlow 系统架构
 
-版本：v1.7（开发计划阶段 6 测试与发布准备后）
-状态：阶段 1、阶段 2（EPUB / PDF / TXT / Markdown）、开发计划阶段 3（进度 / 标注 / 备份恢复）、阶段 4（AI 阅读助手）、阶段 5 基础笔记与阶段 6 发布打包已按此实现；偏离继续记录 ADR。
+版本：v1.11（0.9.5 未发布：文本定位 P3 与应用内更新后）
+状态：阶段 1、阶段 2（EPUB / PDF / TXT / Markdown）、开发计划阶段 3（进度 / 标注 / 备份恢复）、阶段 4（AI 阅读助手）、阶段 5 基础笔记、阶段 6 发布打包与 0.9.5 文本定位（P0/P1/P2/P3）、应用内更新（GitHub Releases）已按此实现；偏离继续记录 ADR。
 
 ## 1. 架构目标
 
@@ -150,20 +150,48 @@ TXT / Markdown 子阶段实现注记：
 - ReaderView 统一持有 `annotations`、`selection`、`noteSource`；`createHighlight` / `toggleBookmark` / `saveNote` / `deleteAnnotation` 写库后立即 `setAnnotations`，避免只改数据库不重绘。
 - 进度写入串行化：`persistReadingPosition` 走保存队列，5s 心跳定时 flush 最新 locator；`pagehide`、`visibilitychange(hidden)`、返回书架、组件卸载均触发立即保存。
 
-### 4.3 备份与恢复
+### 4.3 文本定位（P0 ~ P3，0.9.5）
+
+目标：把在别处看到的原文粘贴进阅读页，在本书内找到位置、跳过去并闪烁一下。全程本地计算，不写标注、不改书、不联网、不新增依赖。P0 不新增数据库迁移与 Rust 命令；P1 为定位历史新增迁移 v4（`locate_history`），为文本缓存落盘新增 `textcache_*` Rust 命令；P3 新增 `text_export_write` 用于把定位结果导出为本地 `.md/.txt`（设计稿第 6 节「无 Rust 新命令」只对 P0 成立：前端没有写文件能力）。设计稿见 [`FEATURE_TEXT_LOCATE.md`](FEATURE_TEXT_LOCATE.md)。
+
+```
+LocatePanel → useTextLocate.submit()
+   → parseLocateInput(raw)  ── percent / chapter / page / text
+   → engine.locateText(text, {scope, limit:5})
+        → services/textLocate.searchIndex()  三轮匹配 + Top5
+   → 面板列候选（章节 + 百分比 + 上下文 + 精确/近似）
+   → 点击/↑↓+Enter → close → display(hit.target) → engine.flash?(hit) → toast
+```
+
+- **归一化与映射**（`src/services/textLocate.ts`，纯函数、不依赖 Tauri）：按码点去掉零宽字符、`-\n` 断词连字符连同换行一起删、空白（含全角空格）折叠为单空格，再逐字符 NFKC；随后把弯引号/直角引号统一成 `"`、各种连字符与破折号统一成 `-`、`…` 与 `。` 统一成 `.`、`、` 统一成 `,`，并折叠连续的 `.`/`-`。过程中用紧凑 `Uint32Array` 记录「归一化码元 → 原文码元」映射，命中区间可反查原文偏移；另提供只保留字母数字并小写的「骨架」索引，用于标点差异兜底。
+- **三轮匹配**：① 整段精确（含骨架精确，score 0.95）；② 按句分片（≥10 字），用「片段命中位置 − 片段在 query 中的偏移」反推整段起点并按容差聚合，簇内按去重片段数计比例，≥0.5 命中；③ 以命中点为种子取 ±300 字窗口做 LCS 近似，覆盖率 ≥0.6 命中。结果按分数降序、起点升序去重合并，取 Top5；无命中时返回 3 条覆盖率 0.25–0.6 的「最相近段落」，供面板提示译本或 OCR 差异。
+- **三格式换算**：TXT/Markdown 在引擎内维护「块文本 + `\n`」的检索串与块区间表（与 `display('offset:N')` 使用的块级 `data-offset` 口径分开），命中换算成块起点得到 `offset:N`，闪烁用 `<mark class="reader-locate-flash">` 包住命中区间，1.2s 后拆掉并 `normalize()`；EPUB 用 `book.load(href)` 取原始 XHTML（不挂渲染 DOM、不触发 spine content hooks），逐章拼全书文本并记录每个文本节点的偏移，命中后 `createRange` → `section.cfiFromRange(range)` 得到 CFI，`display(cfi)` 跳转，闪烁用 `rendition.annotations` 临时加一条 highlight 再移除；CFI 生成失败时回退章节 href。PDF 逐页 `getTextContent()` 按坐标拼文本（复用 `hasText()` 判断），命中只给 `page:N`，P0 不做矩形高亮。
+- **失败与边界**：PDF 无文本层抛 `{code:'UNSUPPORTED_NO_TEXT_LAYER'}`，面板显示「扫描版不支持定位」；百分比跳转由引擎的 `locatePercent` 各自换算（TXT 按总字符、EPUB 优先 `locations.cfiFromPercentage`、PDF 按页码），ReaderView 不感知格式差异；文本上限沿用 TXT/MD 32MB、PDF 512MB。面板打开与浏览候选不改动阅读进度，只有真正跳转才 `display()`。
+- **P1 · 定位历史**：迁移 v4 新增 `locate_history`（`book_id/query/kind/target/chapter_title/percent/created_at` + `(book_id, created_at DESC)` 索引）。`src/database/repositories/locateHistory.ts` 每次跳转成功后写入（同 `book_id + query` 先去重），再裁剪为最近 5 条；删除书籍时 `db_ops::delete_book_record_tx` 显式清理该表。面板空闲态显示「最近定位」，点击一条等于把输入填回并重新提交；历史按书隔离。
+- **P1 · 进度条**：`LocateOptions.onProgress?(done, total)` 由引擎在首次建索引时回报（PDF 逐页、EPUB 逐章），`useTextLocate` 按 80ms 节流写入 `progress`，面板渲染 `role="progressbar"` 的进度条与 `done / total` 文案，完成、取消或出错时清空。
+- **P1 · 文本缓存落盘**：PDF 把已抽取的 `{page, text, items:[{start,end,rect}]}`（`rect` 为页面归一化 0~1 矩形，旋转/倒置文本为 `null`）落成 `textcache/<cacheKey>.json`；EPUB 把各章 `{href, text}` 落成同类 JSON，建全书文本时优先用缓存的纯文本（不再逐章解析 XHTML），命中候选后再按需 `book.load` 取节点表算 CFI。`cacheKey` 由 `useReaderEngine` 生成 `${format}-v1-${bookId}-${contentHash 前 12 位}`，经 `OpenPdfOptions/OpenEpubOptions.cacheKey` 传入；读到的缓存损坏或字段不合法按未命中重建，缓存不含新增章节时才回写，二次定位不重写文件。读写由 Rust `textcache_read/textcache_write/textcache_delete`（`src-tauri/src/textcache.rs`）完成：目录 `app_data_dir/textcache/`（与 `covers/` 同级），key 复用 `sanitize_id` 白名单（非空、≤64、`[A-Za-z0-9_-]`），单文件上限 64MB，写入先写 `.json.tmp` 再改名；所有失败在引擎侧静默忽略。
+- **P1 · PDF 矩形闪烁**：`flash(hit)` 用命中区间裁剪页内文本 item 的矩形（按字符比例），合并同行相邻/重叠块，生成 `.reader-pdf-locate-flash` 绝对定位块挂到页面既有 `.pdf-highlight-layer`（`pointer-events:none`，与标注同层，不落库），约 1.2s 后移除；`destroy()` 时清理。
+- **P1 · 剪贴板自动填入**：`textLocate.ts` 的纯函数 `looksLikeProse` 过滤链接、JSON/数组、HTML、短词与数字占比过高的文本；面板打开且输入框为空时调用 `navigator.clipboard.readText()`，判定像正文才填入并显示「已从剪贴板自动填入」提示，读取被拒绝或无权限时静默跳过。
+- **P2 · 繁简/异体字映射**：`src/services/hanzi.ts` 内置从 OpenCC 官方 `TSCharacters.txt`（Apache-2.0）筛选的 3221 条单字「繁/异体 → 简」映射，`buildNormalized` 在 NFKC 与标点归一之后逐字符简化并保留 1:1 原文位置回指；不新增依赖、不联网。
+- **P2 · 跨书定位流程**：面板范围新增「书库」（书库其他书，排除当前书；只接受原文匹配，输入章节/百分比/页码会提示切回全书/本章）。`useTextLocate.searchLibrary` 经 `crossBookLocate.searchLibraryLocate` 逐本处理：TXT/MD 调 `readBookText`；EPUB 调 `extractEpubBookText`（`book.load` 抽纯文本、不挂 DOM）；PDF 调 `extractPdfBookText`（复用 `assemblePageText` 与 textcache）；抽取结果按 `书 id + 内容哈希 + 文件大小` 做最多 6 本的内存 LRU，不写数据库；超限（TXT/MD >32MB、EPUB >256MB、PDF >512MB 或 PDF 256–512MB 超出 `book_read_file` 上限）逐本跳过并汇总提示。命中转成带 `bookId/bookTitle` 的 `CrossBookHit`；点击后 `ReaderView.openBookAt` 路由到 `/read/:id?locate=…&pct=…&ch=…`，`App.vue` 阅读页容器按 `bookId` 重挂载，目标 ReaderView 在 `engineReady` 时消费 query（清掉 query 后 `resumeFromQuery` 在本书全书范围重新匹配，按百分比/章节名选最接近候选并跳转闪烁）。
+- **P2 · AI 辅助大意定位**：面板「只记得大意？用 AI 先想关键词」开关默认关闭且每次打开面板重置；勾选后 `locateAi.generateLocateKeywords` 复用现有 AI 设置与 SSE 流（temperature 0.2、输出上限 ≤256）把用户输入的大意描述（≤1000 字）转成关键词，**仅发送用户输入的大意，不发送书名、作者、书籍正文或阅读位置**；`parseLocateKeywords` 为纯函数，兼容 JSON 数组/换行/顿号逗号/编号引号并去重限 5 个；关键词随后按当前范围在本地逐词匹配（书库范围复用跨书检索）并合并去重，关闭面板或新搜索会取消请求并丢弃过期结果。
+- **P3 · 结果导出**：`src/services/locateExport.ts` 把候选（书名/章节、百分比、上下文、精确/近似）、近似段落、跳过说明与 AI 关键词整理为 Markdown；「复制结果」调用 `navigator.clipboard.writeText`，「导出 .md」用系统保存对话框选路径后调 Rust `text_export_write(path, content)`（只允许 `.md/.markdown/.txt`、≤2MB，父目录不存在自动创建，错误码 `EXPORT_PATH_INVALID` / `UNSUPPORTED_EXPORT_FORMAT` / `EXPORT_TOO_LARGE`）。导出只写用户选定文件，不动书库与数据库。
+- **P3 · 扫描 PDF 与进度/取消**：扫描版 PDF 无文字层时面板提示改为明确建议先 OCR；单本首次建索引与跨书检索都通过 `LocateOptions.onDetail` 显示当前读取页码/章节名（80ms 节流），PDF 每 8 页、EPUB 每 8 章用 `setTimeout(0)` 让出主线程（跨书另在书与书之间让出）。`LocateOptions.signal` / `searchLibraryLocate` 的 `signal` 由 `cancel()` 置 `aborted` 并清空 UI；单本 `buildBookText`、PDF 页循环与 `extractEpubBookText` / `extractPdfBookText` 逐章/逐页检查，取消即抛 `LOCATE_ABORTED` 并跳过写缓存；过期结果按 token 丢弃。
+
+### 4.4 备份与恢复
 
 - 前端 `backupService.createBackup(parent)` 先 `VACUUM INTO` 到 staging DB，再由 Rust `backup_finalize` 复制 `readflow.db`、`settings.json`、`covers/`，写 `manifest.json`（formatVersion/appVersion/createdAt/bookCount/annotationCount/sizeBytes/coversIncluded/settingsIncluded/booksIncluded:false）。
 - 恢复：选择备份后 Rust `backup_restore_prepare` 校验 manifest 与 SQLite 头，复制到 `readflow.restore.db`、`restore-covers/`、`restore-settings.json`，写 `restore-pending.json`。
 - 下次启动在 `setup` 中、`tauri-plugin-sql` 打开数据库之前调用 `backup::apply_pending_restore`：先把当前库复制到 `safety/readflow-before-restore-<timestamp>.db`（含 `-wal/-shm`）与设置安全副本，再替换 DB、封面、设置；成功后写 `restore-result.json`，前端 `takeRestoreResult()` 读取并 toast 提示。失败保留当前库并写 `ok:false` 结果。
-- 备份不包含书籍原文件；恢复后书籍路径仍指向用户原位置，文件缺失时沿用现有缺失标记流程。
+- 备份不包含书籍文件（原文件与 `books/` 副本）；`app_data_dir/textcache/`（文本定位缓存）同样不纳入备份，恢复或清理后按需重建。恢复后记录里的 `storage_path` 若指向不存在的副本，启动检查会回退原文件，原文件也缺失时按缺失标记处理。
 
-### 4.4 数据访问
+### 4.5 数据访问
 
 - `database/` 暴露仓储函数（books/progress/annotations/notes/ai），内部使用 `@tauri-apps/plugin-sql`。
 - SQLite 文件位于应用数据目录 `readflow.db`；迁移由 `tauri-plugin-sql`（sqlx）管理，版本号递增、不可修改已发布迁移。
 - 写操作使用事务；批量导入逐本提交，失败不污染其他记录。
 
-### 4.5 AI 链路
+### 4.6 AI 链路
 
 ```
 SelectionMenu → AiPanel → aiContext.buildAiContext() → ai_stream(request)
@@ -179,7 +207,7 @@ Rust 侧：`src-tauri/src/ai.rs` 用 keyring（service = `com.readflow`, account
 
 SSE 解析：逐行读取 `data:`，忽略注释与空行，`[DONE]` 结束；`finish_reason=length` 映射为“达到长度上限”；取消与错误分别发 `ai://done` / `ai://error`，前端按事件清理监听器。错误码：`AI_AUTH`、`AI_ENDPOINT`、`AI_RATE_LIMIT`、`AI_BAD_REQUEST`、`AI_PROVIDER_ERROR`、`AI_TIMEOUT`、`AI_NETWORK`、`AI_BAD_RESPONSE`、`AI_KEYRING_ERROR`。
 
-### 4.6 状态管理
+### 4.7 状态管理
 
 Pinia 只保存跨组件共享状态：
 
@@ -190,7 +218,7 @@ Pinia 只保存跨组件共享状态：
 
 组件内部瞬时状态留在组件；不把数据库结果长期缓存在 store 中造成双源。
 
-### 4.7 笔记实现注记（0.8.0）
+### 4.8 笔记实现注记（0.8.0）
 
 - 数据：`repositories/notes.ts` 封装 notes CRUD；`Note` 映射 `locator_json`、`book_id`、`book_title`、`chapter_title`，书籍删除后 `book_id=NULL` 但保留标题快照；`annotation_id` 外键 `ON DELETE SET NULL`。
 - 页面：`NotesView` 只做列表/搜索/筛选/删除确认/跳转；`NoteEditorModal` 负责新建与编辑，`seed` 用于阅读器/AI 预填，`note` 用于编辑。有关联 locator 时书籍选择锁定，避免跳回失效。
@@ -199,7 +227,7 @@ Pinia 只保存跨组件共享状态：
 - AI 与标注来源：`AiContextSummary.locator` 使用 `compactLocator` 只保留 `v/format/chapterTitle/percent/anchor/href/page/charOffset`，避免 `context_json` 重存 PDF rects；标注面板与 AI 消息各自发 `save-note`，ReaderView 统一打开编辑器并在保存后刷新列表、关闭 AI 面板。
 - 工具条：五色 | 批注 | 笔记 | AI 四入口 | 关闭，最大宽度 590px；笔记入口沿用 15px `NotebookPen` 图标，不新增浮层。
 
-### 4.8 发布前加固注记（0.9.0 / 0.9.1）
+### 4.9 发布前加固注记（0.9.0 / 0.9.1）
 
 - **扫描 PDF 识别**：`ReaderEngine.hasText?()` 为 PDF 专用可选方法；`PdfReader` 依次读取前 3 页 `getTextContent()`，任一项 `str.trim()` 非空即视为有文本层。ReaderView 打开完成后异步探测，按引擎实例比对避免迟到结果回填到下一本书；无文本时显示顶部 `reader-pdf-scan-note`，不提供 OCR 假入口。
 - **损坏文件导入**：`metadata.ts` 的 `withTimeout` 只用于可预期的阻塞点：EPUB `book.ready` 6s、metadata 5s、封面 5s，PDF `getDocument` 12s、封面渲染 10s。`importService` 对 EPUB/PDF 元数据异常直接返回 `failed`，不再把无效文件写入书架；TXT/Markdown 元数据缺失仍回退文件名，因为其内容读取不依赖容器解析。
@@ -208,7 +236,7 @@ Pinia 只保存跨组件共享状态：
 - **CSP（0.9.1 落地）**：`app.security.csp` 以响应头下发，实际值为 `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; frame-src blob:; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; form-action 'self'`。逐项理由：`script-src` 与 `style-src` 保留 `'unsafe-inline'` 以兼容 Vue 内联样式与 EPUB blob iframe 内 epub.js 注入；`img-src data: blob:` 供封面 data URL 与位图；`frame-src blob:` 供 EPUB iframe；`worker-src blob:` 供 pdf.js worker；`connect-src ipc: http://ipc.localhost` 供 IPC。`devCsp` 额外放开 `ws://localhost:1420 http://localhost:1420` 支持 Vite HMR。EPUB iframe 自身仍注入 `script-src 'none'`，书籍内脚本被拦截；生产版实测策略生效（注入外部脚本触发 `script-src-elem` 违规），开发态 `pnpm tauri dev` 亦零违规。
 - **版本策略**：0.9.3 是发布候选；干净 Windows 10/11、真正缺少 WebView2 的机器与旧 WebView2 未验证，不能用“安装包已生成”代替兼容性结论。正式 1.0.0 需以干净环境验证结果作为准入门槛。
 
-### 4.9 AI Provider 配置层（0.9.2）
+### 4.10 AI Provider 配置层（0.9.2）
 
 - **分层**：`src/services/aiProviders.ts` 只描述“服务商是什么”（Base URL、候选模型、默认输出上限、界面提示）；`aiService.ts` 负责读写 `settings.json`、归一化旧配置、调用 keyring；Rust `ai.rs` 只认 `AiProviderConfig`（providerId/baseUrl/model/temperature/maxOutputTokens），不感知服务商品牌。加新服务商只需在 `AI_PROVIDERS` 增加一条预设。
 - **配置形态**：`AiSettings` 增加可选 `provider?: 'deepseek' | 'custom'`。选择预设时 `baseUrl`/`model` 由前端填好，用户只选服务商、选模型、填 Key；`custom` 才渲染 Base URL 输入框。旧配置缺 `provider` 时按 `baseUrl` 推断，避免升级后配置被判为无效。
@@ -216,12 +244,20 @@ Pinia 只保存跨组件共享状态：
 - **Key 可观测性**：`secret_hint` 从 keyring 读取后只返回 `••••` + 末 4 位，前端显示“已保存 ••••8c8c”；不返回明文，不写日志，不进入 `settings.json`。
 - **DeepSeek 接口**：`baseUrl = https://api.deepseek.com`（`/v1` 只是兼容别名），模型 `deepseek-flash` / `deepseek-v4-pro`；`deepseek-chat`、`deepseek-reasoner` 已于 2026-07-24 下线。思考模式默认开启且忽略 `temperature`，思维链走 `delta.reasoning_content`，本项目只解析 `delta.content`，因此预设把输出上限默认设为 4096；0.9.3 起支持在「高级 → 思考模式」里关闭思考，前端只在 DeepSeek 预设下把 `thinking: disabled` 传给 Rust，Rust 原样写入请求体 `{"thinking":{"type":"disabled"}}`；自定义服务商不发送该字段。思维链 `delta.reasoning_content` 仍不展示（见 KNOWN_ISSUES KI-31）。
 
+### 4.11 应用内更新（0.9.5 未发布）
+
+- **入口与配置**：设置页新增「软件更新」区，默认更新源为 `guohong-gh/ReadFlow`（`DEFAULT_UPDATE_REPO`），用户可改填其他 GitHub 公开仓库 `owner/repo`（支持完整仓库链接），保存到 `settings.json` 的 `updateRepo`（`src/services/updateService.ts` 的 `normalizeUpdateRepo` 统一校验与规范化）；未保存过设置或清空时回退默认仓库。
+- **检查**：`update_check(repo, current_version)`（`src-tauri/src/update.rs`）带 User-Agent 请求 `https://api.github.com/repos/{owner}/{repo}/releases/latest`；校验仓库格式、解析 release（tag/name/body/published_at/html_url/assets），按数值段比较版本并区分预发布；从资产中优先选 `*setup*.exe`/`*installer*.exe`，其次 `.exe`/`.msi`，若资产带 `sha256:<64hex>` digest 则一并返回。错误统一为 `{code,message}`（`UPDATE_REPO_INVALID`、`UPDATE_NOT_FOUND`、`UPDATE_RATE_LIMIT`、`UPDATE_NETWORK`、`UPDATE_HTTP`、`UPDATE_RESPONSE_INVALID` 等）。
+- **下载**：`update_download(repo, url, asset_name, expected_sha256)` 只接受 `https://github.com/{repo}/releases/download/...` 链接（`reqwest` 重定向策略仅允许 `github.com` / `objects.githubusercontent.com` / `release-assets.githubusercontent.com`），文件名白名单字符且仅 `.exe/.msi`，写入 `app_data_dir/updates/<文件名>.download`，流式写盘同时发 `update://progress` 事件（前端显示已下载 / 总量与百分比），上限 512MB；若提供 `expected_sha256` 则流式计算 SHA-256，不匹配删除临时文件并报 `UPDATE_CHECKSUM_MISMATCH`，通过后改名为最终安装包；未提供 digest 时在 UI 明示「未提供校验值」。
+- **启动安装**：下载完成后经 `ui.askConfirm` 确认，调用 `update_open_installer(path)`；该命令用 `canonicalize` 校验文件必须位于 `app_data_dir/updates/` 内且为 `.exe/.msi`，`.exe` 直接 `Command::spawn`，`.msi` 走 `msiexec /i`。不做静默后台更新、不自动重启，也不验证代码签名；NSIS 安装包未签名时 Windows 仍可能弹 SmartScreen。
+- **安全与边界**：仅支持公开 GitHub 仓库（无 Token、无私有仓库访问）；检查与下载均需联网，失败不会影响阅读功能；`pnpm check` 与 Node/Rust 单测覆盖解析与校验，真实仓库发布链路需用户配置实际仓库后手工验证。
+
 ## 5. 关键流程
 
 ### 5.1 导入
 
 1. `dialog.open` 选文件 → `book_inspect(path)`（Rust：格式嗅探、大小、哈希、编码探测）→ 引擎抽元数据（EPUB/PDF/MD 在前端解析，TXT 在 Rust）。
-2. 哈希去重 → 事务写 `books` → 生成封面缓存（应用数据目录，不改原文件）。
+2. 哈希去重 → 事务写 `books` → 封面缓存落到 `covers` → 书复制到 `<安装目录>/books/书名 [短 ID].ext` 并把路径写入 `storage_path`（原文件不改动；安装目录不可写时回退数据目录）。
 3. 失败回滚并提示具体原因；不留下半条记录。
 
 ### 5.2 打开与恢复
@@ -265,7 +301,7 @@ Pinia 只保存跨组件共享状态：
 | AI 走 Rust reqwest | 前端 fetch | Key 隔离、无 CORS、取消可控 |
 | Keyring v4 | 明文配置/加密文件 | 系统级凭据保护，符合安全要求 |
 | Pinia 轻量使用 | 全局状态仓 | 避免双数据源 |
-| 书籍登记原文件路径，不复制 | 导入时复制入库 | 尊重用户文件与磁盘；去重靠 SHA-256，缺失靠 stat 检测，重定位支持哈希不一致二次确认（阶段 1 ADR-01） |
+| 导入时复制到安装目录 `books/`，原文件只读 | 只登记原路径（0.9.3 及以前） | 0.9.4 起改为自带副本：原文件移动/删除后仍可阅读；去重仍靠 SHA-256，缺失靠 stat 副本兜底原文件，重定位会重建副本。副本目录按安装目录 → 数据目录 → `READFLOW_BOOKS_DIR` 解析（ADR-04） |
 | 封面落盘 + IPC data URL | asset:// 协议直读 | 避免扩大 fs 权限、避免 IPC 传大对象；封面限制在 `app_data_dir/covers`，读取前校验路径（ADR-02） |
 | 删除按显式顺序执行 | 依赖外键级联 | plugin-sql 无事务 API；笔记保留为独立资产，`notes.book_id` 置空、保留书名快照（ADR-03） |
 | 导入先存封面再单行插入 | 先插记录再补封面 | 失败可清理封面，不留“有记录无封面”中间态；书籍表本身单语句原子（ADR-04） |

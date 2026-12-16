@@ -49,6 +49,11 @@ pub(crate) async fn delete_book_record_tx(
         .execute(&mut **tx)
         .await?;
 
+    sqlx::query("DELETE FROM locate_history WHERE book_id = ?")
+        .bind(book_id)
+        .execute(&mut **tx)
+        .await?;
+
     sqlx::query("DELETE FROM books WHERE id = ?")
         .bind(book_id)
         .execute(&mut **tx)
@@ -100,6 +105,11 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
+        // 与迁移 v4 后的 schema 保持一致。
+        sqlx::raw_sql(crate::db::LOCATE_HISTORY_SCHEMA)
+            .execute(&pool)
+            .await
+            .unwrap();
         pool
     }
 
@@ -146,6 +156,13 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
+        sqlx::query(
+            "INSERT INTO locate_history (book_id, query, kind, target, created_at) \
+             VALUES ('b1', '第一章', 'chapter', 'href-1', '2026-01-01T00:00:00Z')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
     }
 
     async fn count(pool: &SqlitePool, table: &str) -> i64 {
@@ -182,6 +199,7 @@ mod tests {
         assert_eq!(count(&pool, "reading_progress").await, 0);
         assert_eq!(count(&pool, "ai_conversations").await, 0);
         assert_eq!(count(&pool, "ai_messages").await, 0);
+        assert_eq!(count(&pool, "locate_history").await, 0);
         assert_eq!(count(&pool, "notes").await, 1);
 
         let note: (Option<String>, Option<String>) =

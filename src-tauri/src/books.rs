@@ -289,7 +289,7 @@ fn covers_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
     Ok(dir)
 }
 
-fn sanitize_id(book_id: &str) -> Result<&str, AppError> {
+pub(crate) fn sanitize_id(book_id: &str) -> Result<&str, AppError> {
     if book_id.is_empty()
         || book_id.len() > 64
         || !book_id

@@ -52,7 +52,7 @@ export function useBookActions() {
   async function remove(book: Book) {
     const confirmed = await ui.askConfirm({
       title: '移除书架记录',
-      message: `将移除《${book.title}》的书架记录，并删除该书的阅读进度、标注与阅读助手对话；笔记会保留。\n原始电子书文件不会被删除。`,
+      message: `将移除《${book.title}》的书架记录与本地副本，并删除该书的阅读进度、标注与阅读助手对话；笔记会保留。\n原始电子书文件不会被删除。`,
       confirmText: '移除记录',
       danger: true,
     });

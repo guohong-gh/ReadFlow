@@ -3,9 +3,12 @@ import { nextTick, ref } from 'vue';
 interface ReaderPanelsOptions {
   isAiOpen: () => boolean;
   closeAi: () => Promise<void>;
+  /** 文本定位面板与其它侧栏互斥；由 ReaderView 注入，避免面板组合式函数反向依赖 */
+  isLocateOpen?: () => boolean;
+  closeLocate?: () => void;
 }
 
-/** 阅读器侧栏面板：目录、显示、标注与 AI 面板的互斥和焦点恢复。 */
+/** 阅读器侧栏面板：目录、显示、标注、定位与 AI 面板的互斥和焦点恢复。 */
 export function useReaderPanels(options: ReaderPanelsOptions) {
   const tocOpen = ref(false);
   const styleOpen = ref(false);
@@ -17,11 +20,22 @@ export function useReaderPanels(options: ReaderPanelsOptions) {
     if (target) void nextTick(() => target.focus());
   }
 
+  /** 记录触发面板的元素，关闭后把焦点还回去（键盘用户）。 */
+  function rememberFocus(element: HTMLElement | null) {
+    if (element) previouslyFocused.value = element;
+  }
+
+  function closeLocate() {
+    if (options.isLocateOpen?.()) options.closeLocate?.();
+  }
+
   function closePanels(restore = true) {
-    const wasOpen = tocOpen.value || styleOpen.value || notesOpen.value || options.isAiOpen();
+    const wasOpen =
+      tocOpen.value || styleOpen.value || notesOpen.value || options.isAiOpen() || Boolean(options.isLocateOpen?.());
     tocOpen.value = false;
     styleOpen.value = false;
     notesOpen.value = false;
+    closeLocate();
     if (options.isAiOpen()) {
       void options.closeAi().then(() => {
         if (wasOpen && restore) restoreFocus();
@@ -35,11 +49,13 @@ export function useReaderPanels(options: ReaderPanelsOptions) {
     tocOpen.value = false;
     styleOpen.value = false;
     notesOpen.value = false;
+    closeLocate();
   }
 
   function openPanel(panel: 'toc' | 'style' | 'notes', event: MouseEvent) {
     previouslyFocused.value = event.currentTarget as HTMLElement;
     if (options.isAiOpen()) void closePanels(false);
+    closeLocate();
     const nextToc = panel === 'toc';
     const nextStyle = panel === 'style';
     const nextNotes = panel === 'notes';
@@ -59,5 +75,6 @@ export function useReaderPanels(options: ReaderPanelsOptions) {
     closePanels,
     closeOtherPanels,
     openPanel,
+    rememberFocus,
   };
 }

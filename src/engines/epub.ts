@@ -8,7 +8,17 @@ import type {
   ReaderStyle,
   ReaderTocItem,
 } from '@/types';
-import type { OpenEpubOptions, ReaderEngine } from '@/engines/reader';
+import type { OpenEpubOptions, LocateHit, LocateOptions, ReaderEngine } from '@/engines/reader';
+import {
+  createTextIndex,
+  excerptAround,
+  normIndexOf,
+  rawSpan,
+  searchIndex,
+  type LocateMatch,
+  type TextIndex,
+} from '@/services/textLocate';
+import { readTextCache, writeTextCache } from '@/services/textCache';
 
 const READER_FONT = '"Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "SimSun", serif';
 
@@ -100,6 +110,136 @@ function applyTheme(rendition: Rendition, style: ReaderStyle) {
   rendition.themes.update('default');
 }
 
+/** epub.js 的 Section 只用到这几项，避免依赖内部类型路径。 */
+interface EpubSectionLike {
+  index: number;
+  href: string;
+  linear?: boolean;
+  cfiFromRange(range: Range): string;
+}
+
+/** 单章抽取结果：文本、文本节点偏移表与所属文档，用于文本 → Range → CFI。 */
+interface SectionText {
+  section: EpubSectionLike;
+  doc: Document;
+  text: string;
+  nodes: Array<{ node: Text; start: number; end: number }>;
+}
+
+interface BookTextEntry {
+  href: string;
+  index: number;
+  title: string | null;
+  rawStart: number;
+  rawEnd: number;
+  normStart: number;
+  normEnd: number;
+}
+
+interface BookTextBundle {
+  index: TextIndex;
+  entries: BookTextEntry[];
+}
+
+const BLOCK_TAGS = new Set([
+  'p',
+  'div',
+  'section',
+  'article',
+  'blockquote',
+  'li',
+  'ul',
+  'ol',
+  'dl',
+  'dt',
+  'dd',
+  'tr',
+  'td',
+  'th',
+  'figure',
+  'figcaption',
+  'pre',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+]);
+
+/**
+ * 从章节文档抽纯文本：块级元素之间插入换行，`<br>` 也当换行，
+ * 同时记录每个文本节点的偏移，命中后可反查出节点与节点内偏移。
+ */
+function extractDocumentText(doc: Document): { text: string; nodes: Array<{ node: Text; start: number; end: number }> } {
+  const chunks: string[] = [];
+  const nodes: Array<{ node: Text; start: number; end: number }> = [];
+  let length = 0;
+  let lastChar = '';
+
+  const emitText = (value: string) => {
+    if (!value) return;
+    chunks.push(value);
+    length += value.length;
+    lastChar = value[value.length - 1];
+  };
+  const emitBreak = () => {
+    if (!length || lastChar === '\n') return;
+    chunks.push('\n');
+    length += 1;
+    lastChar = '\n';
+  };
+
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node as Text;
+      if (!text.data) return;
+      nodes.push({ node: text, start: length, end: length + text.data.length });
+      emitText(text.data);
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const element = node as Element;
+    const tag = element.tagName.toLowerCase();
+    if (tag === 'script' || tag === 'style' || tag === 'head' || tag === 'title') return;
+    if (tag === 'br') {
+      emitBreak();
+      return;
+    }
+    const block = BLOCK_TAGS.has(tag);
+    if (block) emitBreak();
+    for (const child of Array.from(element.childNodes)) walk(child);
+    if (block) emitBreak();
+  };
+
+  const root = doc.body ?? doc.documentElement;
+  if (root) {
+    for (const child of Array.from(root.childNodes)) walk(child);
+  }
+  return { text: chunks.join(''), nodes };
+}
+
+/** 文本偏移 → { 文本节点, 节点内偏移 }；落在分隔符上时吸附到前一个节点末尾。 */
+function pointAt(
+  nodes: Array<{ node: Text; start: number; end: number }>,
+  offset: number,
+): { node: Text; offset: number } | null {
+  if (!nodes.length) return null;
+  let low = 0;
+  let high = nodes.length - 1;
+  let found = nodes[0];
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (nodes[mid].start <= offset) {
+      found = nodes[mid];
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return { node: found.node, offset: Math.min(found.node.length, Math.max(0, offset - found.start)) };
+}
+
 class EpubReader implements ReaderEngine {
   readonly toc: ReaderTocItem[];
   private readonly book: EpubBook;
@@ -118,12 +258,25 @@ class EpubReader implements ReaderEngine {
   private hoveredId: string | null = null;
   private style: ReaderStyle;
   private currentAnnotations: Annotation[] = [];
+  /** 每章抽取的纯文本与节点表；值为 null 表示该章抽取失败，避免反复重试 */
+  private readonly sectionTexts = new Map<string, SectionText | null>();
+  private readonly sections = new Map<string, EpubSectionLike>();
+  private bookText: BookTextBundle | null = null;
+  private bookTextPending: Promise<BookTextBundle> | null = null;
+  private flashCfi: string | null = null;
+  private flashTimer = 0;
+  private flashRetry = 0;
+  private readonly cacheKey: string | null;
+  /** 磁盘缓存读到的各章纯文本（href → text）；建全书文本时优先使用，省去逐章解析 XHTML */
+  private readonly cachedSectionTexts = new Map<string, string>();
+  private cacheLoaded = false;
 
-  constructor(book: EpubBook, rendition: Rendition, toc: ReaderTocItem[], style: ReaderStyle) {
+  constructor(book: EpubBook, rendition: Rendition, toc: ReaderTocItem[], style: ReaderStyle, cacheKey: string | null = null) {
     this.book = book;
     this.rendition = rendition;
     this.toc = toc;
     this.style = style;
+    this.cacheKey = cacheKey;
     this.rendition.on('relocated', this.onRelocated);
     this.rendition.on('selected', this.onSelected);
   }
@@ -330,6 +483,331 @@ class EpubReader implements ReaderEngine {
     }
   }
 
+  private spineSections(): EpubSectionLike[] {
+    if (!this.sections.size) {
+      this.book.spine.each((section: EpubSectionLike) => {
+        if (!section?.href || section.linear === false) return;
+        if (this.sections.has(section.href)) return;
+        this.sections.set(section.href, section);
+      });
+    }
+    return Array.from(this.sections.values());
+  }
+
+  /** 抽取单章文本；只读原始 XHTML，不挂到渲染 DOM，也不触发 spine 的 content hooks。 */
+  private async sectionTextFor(section: EpubSectionLike): Promise<SectionText | null> {
+    const cached = this.sectionTexts.get(section.href);
+    if (cached !== undefined) return cached;
+    try {
+      const loaded = await this.book.load(section.href);
+      const doc =
+        typeof loaded === 'string'
+          ? new DOMParser().parseFromString(loaded, 'application/xhtml+xml')
+          : (loaded as unknown as Document);
+      const extracted = extractDocumentText(doc);
+      const payload: SectionText = { section, doc, text: extracted.text, nodes: extracted.nodes };
+      this.sectionTexts.set(section.href, payload);
+      return payload;
+    } catch {
+      this.sectionTexts.set(section.href, null);
+      return null;
+    }
+  }
+
+  private async buildBookText(
+    onProgress?: (done: number, total: number) => void,
+    onDetail?: (label: string) => void,
+    signal?: { aborted: boolean },
+  ): Promise<BookTextBundle> {
+    const entries: BookTextEntry[] = [];
+    const parts: string[] = [];
+    const sections = this.spineSections();
+    const total = sections.length;
+    let done = 0;
+    onProgress?.(0, total);
+    let rawLength = 0;
+    const fresh = new Map<string, string>();
+    for (const section of sections) {
+      if (this.destroyed) break;
+      if (signal?.aborted) throw { code: 'LOCATE_ABORTED', message: '已取消定位' };
+      let text: string | null = this.cachedSectionTexts.get(section.href) ?? null;
+      if (text === null) {
+        try {
+          const payload = await this.sectionTextFor(section);
+          text = payload ? payload.text : '';
+          if (payload) fresh.set(section.href, payload.text);
+        } catch {
+          text = '';
+        }
+      }
+      done += 1;
+      if (signal?.aborted) throw { code: 'LOCATE_ABORTED', message: '已取消定位' };
+      if (!this.destroyed) {
+        const title = this.chapterFor(section.href)?.label;
+        onProgress?.(done, total);
+        onDetail?.(`正在读取${title ? `「${title}」` : '本章'}（${done} / ${total} 章）`);
+      }
+      // 每 8 章让出一次主线程，避免整本书命中内存缓存时连续同步循环卡住取消/重绘。
+      if (done % 8 === 0) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (!text.trim()) continue;
+      const rawStart = rawLength;
+      parts.push(text, '\n');
+      rawLength += text.length + 1;
+      entries.push({
+        href: section.href,
+        index: section.index,
+        title: this.chapterFor(section.href)?.label ?? null,
+        rawStart,
+        rawEnd: rawStart + text.length,
+        normStart: 0,
+        normEnd: 0,
+      });
+    }
+    // 被取消时不落盘缓存，下次定位重新构建。
+    if (signal?.aborted) throw { code: 'LOCATE_ABORTED', message: '已取消定位' };
+    const index = createTextIndex(parts.join(''));
+    for (const entry of entries) {
+      entry.normStart = normIndexOf(index.norm, entry.rawStart);
+      entry.normEnd = normIndexOf(index.norm, entry.rawEnd);
+    }
+    // 有新建的章文本就落盘，下次打开直接读纯文本，不再逐章解析 XHTML。
+    if (this.cacheKey && fresh.size && !this.destroyed) {
+      const payload = sections
+        .map((section) => ({ href: section.href, text: this.cachedSectionTexts.get(section.href) ?? fresh.get(section.href) ?? '' }))
+        .filter((item) => item.text);
+      void writeTextCache(this.cacheKey, JSON.stringify({ v: 1, sections: payload }));
+    }
+    return { index, entries };
+  }
+
+  /** 首次定位时读磁盘缓存（textcache/<key>.json）；损坏或缺失按未命中处理。 */
+  private async loadCache(): Promise<void> {
+    if (this.cacheLoaded || !this.cacheKey) return;
+    this.cacheLoaded = true;
+    const raw = await readTextCache(this.cacheKey);
+    if (!raw || this.destroyed) return;
+    try {
+      const stored = JSON.parse(raw) as { v?: unknown; sections?: unknown };
+      if (stored?.v !== 1 || !Array.isArray(stored.sections)) return;
+      for (const entry of stored.sections as Array<{ href?: unknown; text?: unknown }>) {
+        if (typeof entry?.href === 'string' && typeof entry?.text === 'string' && entry.text) {
+          this.cachedSectionTexts.set(entry.href, entry.text);
+        }
+      }
+    } catch {
+      /* 缓存损坏：忽略，按未命中重建 */
+    }
+  }
+
+  private async ensureBookText(
+    onProgress?: (done: number, total: number) => void,
+    onDetail?: (label: string) => void,
+    signal?: { aborted: boolean },
+  ): Promise<BookTextBundle> {
+    if (this.bookText) return this.bookText;
+    if (!this.bookTextPending) {
+      this.bookTextPending = this.loadCache()
+        .then(() => this.buildBookText(onProgress, onDetail, signal))
+        .then((bundle) => {
+          if (!this.destroyed) this.bookText = bundle;
+          return bundle;
+        })
+        .finally(() => {
+          this.bookTextPending = null;
+        });
+    }
+    return this.bookTextPending;
+  }
+
+  private currentEntry(bundle: BookTextBundle): BookTextEntry | null {
+    let href: string | null;
+    try {
+      const location = this.rendition.currentLocation() as unknown as Location;
+      href = location?.start?.href ?? null;
+    } catch {
+      href = null;
+    }
+    if (!href) return null;
+    const target = cleanHref(href);
+    return bundle.entries.find((entry) => cleanHref(entry.href) === target) ?? null;
+  }
+
+  /** 文本偏移 → Range → CFI；失败返回 null，由调用方回退到章节 href。 */
+  private cfiFor(payload: SectionText, start: number, end: number): string | null {
+    const from = pointAt(payload.nodes, start);
+    const to = pointAt(payload.nodes, end);
+    if (!from || !to) return null;
+    try {
+      const range = payload.doc.createRange();
+      range.setStart(from.node, from.offset);
+      range.setEnd(to.node, to.offset);
+      const cfi = payload.section.cfiFromRange(range);
+      return typeof cfi === 'string' && cfi ? cfi : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private percentForCfi(cfi: string | null, fallback: number | null): number | null {
+    if (!cfi) return fallback;
+    try {
+      if (!this.book.locations.length()) return fallback;
+      const percent = this.book.locations.percentageFromCfi(cfi);
+      return Number.isFinite(percent) ? Math.min(1, Math.max(0, percent)) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  private async hitFor(bundle: BookTextBundle, match: LocateMatch): Promise<LocateHit | null> {
+    const span = rawSpan(bundle.index.raw, bundle.index.norm, match.start, match.end);
+    const entry = bundle.entries.find((item) => span.start >= item.rawStart && span.start < item.rawEnd);
+    if (!entry) return null;
+    const section = this.sections.get(entry.href);
+    if (!section) return null;
+    const payload = await this.sectionTextFor(section);
+    if (!payload) return null;
+    const localStart = Math.max(0, Math.min(payload.text.length - 1, span.start - entry.rawStart));
+    const localEnd = Math.min(payload.text.length, Math.max(localStart + 1, span.end - entry.rawStart));
+    const cfi = this.cfiFor(payload, localStart, localEnd);
+    const excerpt = excerptAround(bundle.index.raw, span.start, span.end, 24);
+    const fallback = bundle.index.raw.length ? span.start / bundle.index.raw.length : null;
+    return {
+      // CFI 成功即精确定位；生成失败时退回章节 href，至少落在同一章。
+      target: cfi ?? entry.href,
+      chapterTitle: entry.title,
+      percent: this.percentForCfi(cfi, fallback),
+      excerpt: excerpt.text,
+      excerptSpan: { start: excerpt.matchStart, end: excerpt.matchEnd },
+      score: match.score,
+      exact: match.exact,
+      span: { start: localStart, end: localEnd },
+    };
+  }
+
+  async locateText(query: string, options: LocateOptions): Promise<LocateHit[]> {
+    if (this.destroyed) return [];
+    const bundle = await this.ensureBookText(options.onProgress, options.onDetail, options.signal);
+    if (options.signal?.aborted) throw { code: 'LOCATE_ABORTED', message: '已取消定位' };
+    if (this.destroyed || !bundle.entries.length) return [];
+    let window: { start: number; end: number } | undefined;
+    if (options.scope === 'chapter') {
+      const current = this.currentEntry(bundle);
+      if (current) window = { start: current.normStart, end: Math.max(current.normStart + 1, current.normEnd) };
+    }
+    const outcome = searchIndex(bundle.index, query, { limit: options.limit ?? 5, window });
+    const hits: LocateHit[] = [];
+    for (const match of outcome.matches) {
+      if (options.signal?.aborted) throw { code: 'LOCATE_ABORTED', message: '已取消定位' };
+      const hit = await this.hitFor(bundle, match);
+      if (hit) hits.push(hit);
+    }
+    if (hits.length) return hits;
+    // 无命中时给面板 3 条最相近段落，提示可能是译本或 OCR 差异。
+    const nearMisses: LocateHit[] = [];
+    for (const match of outcome.nearMisses) {
+      const hit = await this.hitFor(bundle, match);
+      if (hit) nearMisses.push({ ...hit, nearMiss: true });
+    }
+    return nearMisses;
+  }
+
+  async locatePercent(percent: number): Promise<LocateHit | null> {
+    if (this.destroyed) return null;
+    const clamped = Math.min(1, Math.max(0, percent));
+    let cfi: string | null = null;
+    try {
+      if (this.book.locations.length()) cfi = this.book.locations.cfiFromPercentage(clamped) || null;
+    } catch {
+      cfi = null;
+    }
+    if (cfi) {
+      await this.display(cfi);
+      return {
+        target: cfi,
+        chapterTitle: this.currentChapterTitle(),
+        percent: this.percentForCfi(cfi, clamped) ?? clamped,
+        excerpt: '',
+        score: 1,
+        exact: true,
+      };
+    }
+    // 位置表未就绪时按脊柱序号落到对应章节开头，粗一点但不会失败。
+    const sections = this.spineSections();
+    if (!sections.length) return null;
+    const section = sections[Math.min(sections.length - 1, Math.floor(clamped * sections.length))];
+    await this.display(section.href);
+    return {
+      target: section.href,
+      chapterTitle: this.chapterFor(section.href)?.label ?? null,
+      percent: clamped,
+      excerpt: '',
+      score: 1,
+      exact: true,
+    };
+  }
+
+  private currentChapterTitle(): string | null {
+    try {
+      const location = this.rendition.currentLocation() as unknown as Location;
+      const href = location?.start?.href;
+      return href ? this.chapterFor(href)?.label ?? null : null;
+    } catch {
+      return null;
+    }
+  }
+
+  flash(hit: LocateHit): void {
+    if (this.destroyed) return;
+    if (!/^epubcfi\(/i.test(hit.target)) return;
+    this.clearFlash();
+    this.flashCfi = hit.target;
+    const draw = () => {
+      const cfi = this.flashCfi;
+      if (this.destroyed || !cfi) return;
+      try {
+        this.rendition.annotations.remove(cfi, 'highlight');
+      } catch {
+        /* 还没画上时忽略 */
+      }
+      try {
+        this.rendition.annotations.add('highlight', cfi, {}, undefined, 'reader-locate-flash', {
+          fill: this.style.accent,
+          'fill-opacity': '0.45',
+          'mix-blend-mode': 'multiply',
+        });
+      } catch {
+        /* 章节尚未渲染时忽略 */
+      }
+    };
+    draw();
+    // display 之后 iframe 可能仍在装配，补画一次保证闪烁可见。
+    this.flashRetry = window.setTimeout(draw, 240);
+    this.flashTimer = window.setTimeout(() => this.clearFlash(), 1400);
+  }
+
+  clearFlash(): void {
+    if (this.flashTimer) {
+      window.clearTimeout(this.flashTimer);
+      this.flashTimer = 0;
+    }
+    if (this.flashRetry) {
+      window.clearTimeout(this.flashRetry);
+      this.flashRetry = 0;
+    }
+    const cfi = this.flashCfi;
+    this.flashCfi = null;
+    if (!cfi) return;
+    try {
+      this.rendition.annotations.remove(cfi, 'highlight');
+    } catch {
+      /* 已销毁 */
+    }
+    // 临时高亮的 CFI 可能与用户已有标注完全重合：annotations.remove 会把那条 SVG 一并删掉，
+    // 这里用 setAnnotations 的差量逻辑把丢失的标注补回来（元素已脱离 DOM 时会重新 add）。
+    if (!this.destroyed && this.currentAnnotations.length) this.setAnnotations(this.currentAnnotations);
+  }
+
   private styleMark(element: SVGElement | undefined, annotation: Annotation): void {
     if (!element) return;
     // epubjs 的 SVG 覆盖层默认 pointer-events:none，单独打开高亮点击与悬停。
@@ -444,6 +922,9 @@ class EpubReader implements ReaderEngine {
   async destroy(): Promise<void> {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.clearFlash();
+    this.sectionTexts.clear();
+    this.bookText = null;
     this.clearHover();
     this.listeners.clear();
     this.selectionListeners.clear();
@@ -506,7 +987,7 @@ export async function openEpub(options: OpenEpubOptions): Promise<{
   } as Parameters<typeof book.renderTo>[1]);
 
   applyTheme(rendition, style);
-  const engine = new EpubReader(book, rendition, toc, style);
+  const engine = new EpubReader(book, rendition, toc, style, options.cacheKey ?? null);
 
   // 阅读内容在 iframe 内，键盘事件不会冒泡到宿主窗口。
   rendition.hooks.content.register((contents: unknown) => {
@@ -546,4 +1027,106 @@ export async function openEpub(options: OpenEpubOptions): Promise<{
     });
 
   return { engine, render };
+}
+
+export interface ExtractedEpubSection {
+  href: string;
+  title: string | null;
+  text: string;
+}
+
+/**
+ * 跨书定位用：不挂渲染容器，直接读原始 XHTML 抽取整本 EPUB 各章纯文本。
+ * 优先复用 textcache（与阅读页同一缓存键与格式），未命中时逐章解析并回写缓存。
+ */
+export async function extractEpubBookText(
+  data: ArrayBuffer,
+  options: {
+    cacheKey?: string | null;
+    onProgress?: (done: number, total: number) => void;
+    /** 跨书检索取消标记：每章开始前检查，已取消则中止且不写缓存 */
+    signal?: { aborted: boolean };
+  } = {},
+): Promise<ExtractedEpubSection[]> {
+  const cacheKey = options.cacheKey ?? null;
+  if (cacheKey) {
+    const raw = await readTextCache(cacheKey);
+    if (raw) {
+      try {
+        const stored = JSON.parse(raw) as { v?: unknown; sections?: unknown };
+        if (stored?.v === 1 && Array.isArray(stored.sections)) {
+          const sections: ExtractedEpubSection[] = [];
+          for (const entry of stored.sections as Array<{ href?: unknown; text?: unknown }>) {
+            if (typeof entry?.href === 'string' && typeof entry.text === 'string') {
+              sections.push({ href: entry.href, title: null, text: entry.text });
+            }
+          }
+          if (sections.length) {
+            options.onProgress?.(sections.length, sections.length);
+            return sections;
+          }
+        }
+      } catch {
+        /* 缓存损坏按未命中重建 */
+      }
+    }
+  }
+  const book = ePub(data);
+  try {
+    await book.ready;
+    const titleByHref = new Map<string, string>();
+    try {
+      const navigation = await book.loaded.navigation;
+      for (const item of flattenToc(navigation.toc ?? [])) {
+        const key = cleanHref(item.href);
+        if (key && !titleByHref.has(key)) titleByHref.set(key, item.label);
+      }
+    } catch {
+      /* 没有目录时章节标题留空 */
+    }
+    const spine: EpubSectionLike[] = [];
+    book.spine.each((section: EpubSectionLike) => {
+      if (!section?.href || section.linear === false) return;
+      if (spine.some((item) => item.href === section.href)) return;
+      spine.push(section);
+    });
+    const total = spine.length;
+    const out: ExtractedEpubSection[] = [];
+    let done = 0;
+    options.onProgress?.(0, total);
+    for (const section of spine) {
+      if (options.signal?.aborted) {
+        throw { code: 'LOCATE_ABORTED', message: '已取消检索' };
+      }
+      const title = titleByHref.get(cleanHref(section.href)) ?? null;
+      let text = '';
+      try {
+        const loaded = await book.load(section.href);
+        const doc =
+          typeof loaded === 'string'
+            ? new DOMParser().parseFromString(loaded, 'application/xhtml+xml')
+            : (loaded as unknown as Document);
+        text = extractDocumentText(doc).text;
+      } catch {
+        text = '';
+      }
+      out.push({ href: section.href, title, text });
+      done += 1;
+      options.onProgress?.(done, total);
+    }
+    if (options.signal?.aborted) {
+      throw { code: 'LOCATE_ABORTED', message: '已取消检索' };
+    }
+    if (cacheKey) {
+      const sections = out.filter((item) => item.text).map((item) => ({ href: item.href, text: item.text }));
+      if (sections.length) await writeTextCache(cacheKey, JSON.stringify({ v: 1, sections }));
+    }
+    return out;
+  } finally {
+    try {
+      book.destroy();
+    } catch {
+      /* 已销毁 */
+    }
+  }
 }

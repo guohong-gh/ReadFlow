@@ -3,10 +3,12 @@ import { computed, onMounted, ref } from 'vue';
 import { getVersion } from '@tauri-apps/api/app';
 import { appDataDir } from '@tauri-apps/api/path';
 import { open } from '@tauri-apps/plugin-dialog';
-import { openPath } from '@tauri-apps/plugin-opener';
+import { openPath, openUrl } from '@tauri-apps/plugin-opener';
 import {
   Archive,
   CheckCircle2,
+  Download,
+  ExternalLink,
   FolderOpen,
   HardDrive,
   Info,
@@ -43,18 +45,52 @@ import {
 } from '@/services/aiService';
 import { AI_PROVIDERS, CUSTOM_PROVIDER, inferProviderKind, providerOf } from '@/services/aiProviders';
 import { errorMessage } from '@/utils/error';
+import { COPY_LOCATION_LABEL, getBooksDirInfo, type BooksDirInfo } from '@/services/bookStorage';
+import {
+  DEFAULT_UPDATE_REPO,
+  checkForUpdate,
+  downloadUpdate,
+  excerptReleaseNotes,
+  formatUpdateBytes,
+  formatUpdateDate,
+  launchUpdateInstaller,
+  loadUpdateRepo,
+  normalizeUpdateRepo,
+  saveUpdateRepo,
+  type DownloadedUpdate,
+  type UpdateInfo,
+  type UpdateProgress,
+} from '@/services/updateService';
 import type { AiProviderKind, AiSettings } from '@/types';
 
 const library = useLibraryStore();
 const ui = useUiStore();
 
 const dataDir = ref('');
-const appVersion = ref('0.9.3');
+const booksDir = ref<BooksDirInfo | null>(null);
+const appVersion = ref('0.9.4');
 const backupBusy = ref(false);
 const restoreBusy = ref(false);
 const restorePending = ref(false);
 const lastBackup = ref<BackupInfo | null>(null);
 const restoreSource = ref<BackupInfo | null>(null);
+
+const updateRepo = ref(DEFAULT_UPDATE_REPO);
+// 设置页挂载时异步读取本地配置；若用户已开始编辑输入框，避免旧读取结果覆盖用户输入。
+const updateRepoTouched = ref(false);
+const updateChecking = ref(false);
+const updateDownloading = ref(false);
+const updateMessage = ref('');
+const updateMessageTone = ref<'info' | 'ok' | 'bad'>('info');
+const updateInfo = ref<UpdateInfo | null>(null);
+const updateProgress = ref<UpdateProgress | null>(null);
+const downloadedUpdate = ref<DownloadedUpdate | null>(null);
+const updateBusy = computed(() => updateChecking.value || updateDownloading.value);
+const updateProgressPercent = computed(() => {
+  const progress = updateProgress.value;
+  if (!progress || progress.total <= 0) return 0;
+  return Math.min(100, Math.round((progress.downloaded / progress.total) * 100));
+});
 
 const aiConfig = ref<AiSettings>({ ...DEFAULT_AI_SETTINGS });
 const aiProvider = ref<AiProviderKind>('deepseek');
@@ -76,6 +112,123 @@ const aiModelOptions = computed(() => {
   return options;
 });
 
+async function saveUpdateRepoOnChange() {
+  if (!updateRepo.value.trim()) return;
+  const normalized = normalizeUpdateRepo(updateRepo.value);
+  if (!normalized) {
+    updateMessageTone.value = 'bad';
+    updateMessage.value = 'GitHub 仓库格式应为 owner/repo，例如 yourname/ReadFlow。';
+    return;
+  }
+  try {
+    updateRepo.value = await saveUpdateRepo(normalized);
+    if (updateMessageTone.value === 'bad') updateMessage.value = '';
+  } catch (err) {
+    updateMessageTone.value = 'bad';
+    updateMessage.value = errorMessage(err, '保存更新仓库失败');
+  }
+}
+
+async function checkUpdateAction() {
+  if (updateBusy.value) return;
+  const rawRepo = updateRepo.value.trim();
+  if (!rawRepo) {
+    updateMessageTone.value = 'bad';
+    updateMessage.value = '请先填写 GitHub 仓库（owner/repo），例如 yourname/ReadFlow。';
+    return;
+  }
+  const normalized = normalizeUpdateRepo(rawRepo);
+  if (!normalized) {
+    updateMessageTone.value = 'bad';
+    updateMessage.value = 'GitHub 仓库格式应为 owner/repo，例如 yourname/ReadFlow。';
+    return;
+  }
+  updateRepo.value = normalized;
+  try {
+    await saveUpdateRepo(normalized);
+  } catch {
+    /* 设置保存失败不阻断本次检查 */
+  }
+  updateChecking.value = true;
+  updateInfo.value = null;
+  downloadedUpdate.value = null;
+  updateProgress.value = null;
+  updateMessageTone.value = 'info';
+  updateMessage.value = '正在从 GitHub 检查最新版本…';
+  try {
+    const info = await checkForUpdate(normalized, appVersion.value);
+    updateInfo.value = info;
+    updateMessageTone.value = 'ok';
+    updateMessage.value = info.hasUpdate
+      ? `发现新版本 v${info.latestVersion}`
+      : `已是最新版本 v${info.currentVersion}`;
+  } catch (err) {
+    updateMessageTone.value = 'bad';
+    updateMessage.value = `检查更新失败：${errorMessage(err, '请检查网络或仓库配置')}`;
+  } finally {
+    updateChecking.value = false;
+  }
+}
+
+async function downloadUpdateAction() {
+  const info = updateInfo.value;
+  const asset = info?.asset;
+  if (!info || !asset || updateDownloading.value) return;
+  updateDownloading.value = true;
+  downloadedUpdate.value = null;
+  updateProgress.value = { downloaded: 0, total: asset.size };
+  updateMessageTone.value = 'info';
+  updateMessage.value = `正在下载 ${asset.name}…`;
+  try {
+    const result = await downloadUpdate(updateRepo.value, asset, (progress) => {
+      updateProgress.value = progress;
+    });
+    downloadedUpdate.value = result;
+    updateMessageTone.value = 'ok';
+    updateMessage.value = result.sha256Verified
+      ? '安装包已下载并通过 SHA-256 校验。'
+      : '安装包已下载（GitHub Release 未提供校验值）。';
+    ui.toast('更新安装包下载完成', 'success');
+  } catch (err) {
+    updateProgress.value = null;
+    updateMessageTone.value = 'bad';
+    updateMessage.value = `下载更新失败：${errorMessage(err, '请稍后重试')}`;
+    ui.toast('下载更新失败', 'error');
+  } finally {
+    updateDownloading.value = false;
+  }
+}
+
+async function installUpdateAction() {
+  const file = downloadedUpdate.value;
+  if (!file) return;
+  const confirmed = await ui.askConfirm({
+    title: '运行更新安装包',
+    message: `即将运行 ${file.name} 完成更新。安装包未做代码签名，Windows 可能提示“未知发布者”；安装完成后请重新打开 ReadFlow。`,
+    confirmText: '运行安装程序',
+  });
+  if (!confirmed) return;
+  try {
+    await launchUpdateInstaller(file.path);
+    updateMessageTone.value = 'ok';
+    updateMessage.value = '已启动安装程序，请按提示完成更新后重新打开 ReadFlow。';
+    ui.toast('已启动安装程序', 'success');
+  } catch (err) {
+    updateMessageTone.value = 'bad';
+    updateMessage.value = `无法启动安装程序：${errorMessage(err, '请手动打开更新文件')}`;
+  }
+}
+
+async function openUpdateRelease() {
+  const url = updateInfo.value?.htmlUrl;
+  if (!url) return;
+  try {
+    await openUrl(url);
+  } catch {
+    ui.toast('无法打开发布页面', 'error');
+  }
+}
+
 const themes: Array<{ key: Theme; label: string; desc: string }> = [
   { key: 'light', label: '明亮', desc: '浅灰白' },
   { key: 'dark', label: '暗色', desc: '深灰' },
@@ -84,12 +237,21 @@ const themes: Array<{ key: Theme; label: string; desc: string }> = [
 
 const dbPath = computed(() => (dataDir.value ? `${dataDir.value}\\readflow.db` : '读取中…'));
 const coversPath = computed(() => (dataDir.value ? `${dataDir.value}\\covers` : '读取中…'));
+const copyDirPath = computed(() => booksDir.value?.dir || '读取中…');
+const copyDirLabel = computed(() =>
+  booksDir.value ? COPY_LOCATION_LABEL[booksDir.value.location] : '',
+);
 
 onMounted(async () => {
   try {
     dataDir.value = await appDataDir();
   } catch {
     dataDir.value = '';
+  }
+  try {
+    booksDir.value = await getBooksDirInfo();
+  } catch {
+    booksDir.value = null;
   }
   try {
     appVersion.value = await getVersion();
@@ -108,6 +270,12 @@ onMounted(async () => {
     }
   } catch {
     /* 备份状态检查失败不影响设置页 */
+  }
+  try {
+    const savedRepo = await loadUpdateRepo();
+    if (!updateRepoTouched.value) updateRepo.value = savedRepo;
+  } catch {
+    /* 更新源读取失败不阻塞设置页 */
   }
   try {
     aiConfig.value = await loadAiSettings();
@@ -294,6 +462,15 @@ async function revealDataDir() {
     await openPath(dataDir.value);
   } catch {
     ui.toast('无法打开数据目录', 'error');
+  }
+}
+
+async function revealCopyDir() {
+  if (!booksDir.value?.dir) return;
+  try {
+    await openPath(booksDir.value.dir);
+  } catch {
+    ui.toast('无法打开书籍副本目录', 'error');
   }
 }
 </script>
@@ -549,14 +726,27 @@ async function revealDataDir() {
             <span class="path-text">{{ coversPath }}</span>
           </div>
         </div>
+        <div class="path-row">
+          <HardDrive :size="16" />
+          <div>
+            <span class="path-label">书籍副本目录</span>
+            <span class="path-text">{{ copyDirPath }}</span>
+            <span v-if="copyDirLabel" class="path-note">位于{{ copyDirLabel }}</span>
+          </div>
+          <button class="icon-btn" type="button" aria-label="打开书籍副本目录" @click="revealCopyDir">
+            <FolderOpen :size="16" />
+          </button>
+        </div>
       </div>
-      <p class="settings-hint">数据库、封面与设置都在此目录。</p>
+      <p class="settings-hint">
+        数据库、封面与设置都在数据目录。导入书籍时会复制一份到 books 目录，原文件移动或删除后仍可阅读。
+      </p>
     </section>
 
     <section class="settings-section">
       <div class="settings-head">
         <h2>备份与恢复</h2>
-        <p>备份包含数据库、封面与设置，不含书籍原文件。</p>
+        <p>备份包含数据库、封面与设置，不含书籍文件（含副本）。</p>
       </div>
       <div class="settings-row">
         <div>
@@ -604,6 +794,118 @@ async function revealDataDir() {
         <div>
           <strong>已选择备份</strong>
           <p>{{ formatBackupDate(restoreSource.createdAt) }} · {{ restoreSource.bookCount }} 本书 · {{ restoreSource.annotationCount }} 条标注</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="settings-section">
+      <div class="settings-head">
+        <h2>软件更新</h2>
+        <p>从 GitHub Releases 检查版本并下载 Windows 安装包；仅支持公开仓库，需联网访问 GitHub。</p>
+      </div>
+      <label class="update-field">
+        <span>更新源仓库（owner/repo）</span>
+        <input
+          v-model.trim="updateRepo"
+          class="settings-input"
+          type="text"
+          spellcheck="false"
+          placeholder="guohong-gh/ReadFlow"
+          :disabled="updateBusy"
+          @input="updateRepoTouched = true"
+          @change="saveUpdateRepoOnChange"
+        />
+        <small>默认 guohong-gh/ReadFlow；也可粘贴 https://github.com/owner/repo 或改为自己的 fork，保存在本地 settings.json。</small>
+      </label>
+      <div class="settings-row">
+        <div>
+          <strong>当前版本 v{{ appVersion }}</strong>
+          <p>
+            检查最新正式 Release；若提供支持 Windows 的 .exe / .msi 安装包，可下载后直接启动安装。
+          </p>
+        </div>
+        <button
+          class="btn btn-ghost"
+          type="button"
+          :disabled="updateBusy"
+          @click="checkUpdateAction"
+        >
+          <RefreshCw :size="15" />
+          {{ updateChecking ? '正在检查…' : '检查更新' }}
+        </button>
+      </div>
+
+      <p v-if="updateMessage" class="update-status" :class="`is-${updateMessageTone}`">
+        {{ updateMessage }}
+      </p>
+
+      <div v-if="updateDownloading && updateProgress" class="update-progress">
+        <div class="update-progress-track">
+          <div class="update-progress-bar" :style="{ width: `${updateProgressPercent}%` }"></div>
+        </div>
+        <span>
+          {{ formatUpdateBytes(updateProgress.downloaded) }} /
+          {{ formatUpdateBytes(updateProgress.total) }}（{{ updateProgressPercent }}%）
+        </span>
+      </div>
+
+      <div v-if="updateInfo?.hasUpdate" class="update-note">
+        <div class="update-note-head">
+          <div>
+            <strong>
+              {{ updateInfo.releaseName || `ReadFlow v${updateInfo.latestVersion}` }}
+            </strong>
+            <p class="update-meta">
+              最新版本 v{{ updateInfo.latestVersion }}
+              <template v-if="formatUpdateDate(updateInfo.publishedAt)">
+                · {{ formatUpdateDate(updateInfo.publishedAt) }}
+              </template>
+            </p>
+          </div>
+          <button
+            v-if="updateInfo.htmlUrl"
+            class="btn btn-ghost"
+            type="button"
+            @click="openUpdateRelease"
+          >
+            <ExternalLink :size="14" /> 打开发布页
+          </button>
+        </div>
+        <pre class="update-notes">{{ excerptReleaseNotes(updateInfo.releaseNotes) }}</pre>
+        <div v-if="updateInfo.asset" class="update-asset">
+          <div>
+            <strong>{{ updateInfo.asset.name }}</strong>
+            <p>
+              {{ formatUpdateBytes(updateInfo.asset.size) }} ·
+              {{ updateInfo.asset.sha256 ? '提供 SHA-256 校验' : '未提供 SHA-256 校验值' }}
+            </p>
+          </div>
+          <button
+            v-if="!downloadedUpdate"
+            class="btn btn-primary"
+            type="button"
+            :disabled="updateDownloading"
+            @click="downloadUpdateAction"
+          >
+            <Download :size="15" />
+            {{ updateDownloading ? '正在下载…' : '下载安装包' }}
+          </button>
+        </div>
+        <p v-else class="update-asset-missing">
+          该 Release 没有可用的 Windows 安装包（.exe / .msi），请到发布页手动下载。
+        </p>
+        <div v-if="downloadedUpdate" class="update-downloaded">
+          <div>
+            <strong>安装包已就绪</strong>
+            <p>
+              {{ downloadedUpdate.name }} · {{ formatUpdateBytes(downloadedUpdate.bytes) }} ·
+              {{ downloadedUpdate.sha256Verified ? 'SHA-256 校验通过' : '未提供 SHA-256 校验' }}
+            </p>
+            <span class="update-path">{{ downloadedUpdate.path }}</span>
+          </div>
+          <button class="btn btn-primary" type="button" @click="installUpdateAction">
+            运行安装程序
+          </button>
         </div>
       </div>
     </section>

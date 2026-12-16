@@ -97,3 +97,18 @@ CREATE TABLE IF NOT EXISTS ai_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON ai_messages(conversation_id, seq);
 "#;
+
+/// 迁移 v4：文本定位历史（按书保存最近 N 条输入，便于重复跳转）。
+pub const LOCATE_HISTORY_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS locate_history (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  book_id       TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  query         TEXT NOT NULL,
+  kind          TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text','chapter','percent','page')),
+  target        TEXT NOT NULL,
+  chapter_title TEXT,
+  percent       REAL,
+  created_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_locate_history_book ON locate_history(book_id, created_at DESC);
+"#;

@@ -16,8 +16,10 @@ import { getBook } from '@/database/repositories/books';
 import { markBookOpened, loadReadingProgress } from '@/services/readingService';
 import { loadAnnotations } from '@/services/annotationService';
 import { readBookBytes, readBookText, type TextContent } from '@/services/bookFiles';
+import { textCacheKey } from '@/services/textCache';
 import { useLibraryStore } from '@/stores/library';
 import { logError } from '@/services/logger';
+import { readPathOf } from '@/utils/bookPath';
 import { errorMessage } from '@/utils/error';
 
 export interface ReaderError {
@@ -139,10 +141,10 @@ export function useReaderEngine(options: ReaderEngineOptions) {
       const annotationsPromise = loadAnnotations(record.id);
       const contentPromise: Promise<ArrayBuffer | TextContent | null> =
         record.format === 'txt' || record.format === 'markdown'
-          ? readBookText(record.filePath)
+          ? readBookText(readPathOf(record))
           : record.format === 'pdf'
             ? Promise.resolve(null)
-            : readBookBytes(record.filePath);
+            : readBookBytes(readPathOf(record));
       await options.readReaderSettings();
       const [content, progress, savedAnnotations] = await Promise.all([
         contentPromise,
@@ -163,12 +165,15 @@ export function useReaderEngine(options: ReaderEngineOptions) {
       if (!options.viewer.value) throw new Error('阅读区域尚未就绪');
 
       let openedReader: Awaited<ReturnType<typeof openEpub>>;
+      // 文本定位缓存键：格式+版本+书 id+内容哈希前缀，与跨书定位共用同一规则。
+      const cacheKey = textCacheKey(opened.format, opened.id, opened.contentHash);
       if (opened.format === 'pdf') {
         openedReader = await openPdf({
-          path: opened.filePath,
+          path: readPathOf(opened),
           container: options.viewer.value,
           initialLocator: progress?.locator ?? null,
           initialZoom: options.pdfZoom(),
+          cacheKey,
         });
       } else if (opened.format === 'epub') {
         openedReader = await openEpub({
@@ -176,6 +181,7 @@ export function useReaderEngine(options: ReaderEngineOptions) {
           container: options.viewer.value,
           style: options.readerStyle(),
           initialLocator: progress?.locator ?? null,
+          cacheKey,
         });
       } else {
         const text = (content as TextContent).text;

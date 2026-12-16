@@ -77,7 +77,7 @@ onBeforeUnmount(() => {
         </div>
       </main>
     </template>
-    <RouterView v-else />
+    <RouterView v-else :key="String(route.params.bookId ?? route.name ?? '')" />
 
     <BookDetailDrawer v-if="!immersive" />
     <ToastHost />

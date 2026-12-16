@@ -8,6 +8,7 @@ interface BookRow {
   author: string | null;
   format: BookFormat;
   filePath: string;
+  storagePath: string | null;
   fileSize: number;
   fileMtime: number | null;
   contentHash: string | null;
@@ -31,7 +32,8 @@ function mapBook(row: BookRow): Book {
 }
 
 const SELECT_BOOK = `
-SELECT id, title, author, format, file_path AS filePath, file_size AS fileSize,
+SELECT id, title, author, format, file_path AS filePath, storage_path AS storagePath,
+       file_size AS fileSize,
        file_mtime AS fileMtime, content_hash AS contentHash, cover_path AS coverPath,
        category_id AS categoryId, status, favorite, missing,
        last_opened_at AS lastOpenedAt, added_at AS addedAt, updated_at AS updatedAt
@@ -61,15 +63,16 @@ export async function findByHash(hash: string): Promise<Book | null> {
 export async function insertBook(book: Book): Promise<void> {
   const db = await getDb();
   await db.execute(
-    `INSERT INTO books (id, title, author, format, file_path, file_size, file_mtime, content_hash,
+    `INSERT INTO books (id, title, author, format, file_path, storage_path, file_size, file_mtime, content_hash,
        cover_path, category_id, status, favorite, missing, last_opened_at, added_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       book.id,
       book.title,
       book.author,
       book.format,
       book.filePath,
+      book.storagePath,
       book.fileSize,
       book.fileMtime,
       book.contentHash,
@@ -95,6 +98,7 @@ type BookPatch = Partial<
     | 'favorite'
     | 'missing'
     | 'filePath'
+    | 'storagePath'
     | 'fileSize'
     | 'fileMtime'
     | 'contentHash'
@@ -112,6 +116,7 @@ const COLUMN_MAP: Record<string, string> = {
   favorite: 'favorite',
   missing: 'missing',
   filePath: 'file_path',
+  storagePath: 'storage_path',
   fileSize: 'file_size',
   fileMtime: 'file_mtime',
   contentHash: 'content_hash',

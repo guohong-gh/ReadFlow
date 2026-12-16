@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   ArrowLeft,
@@ -8,6 +8,7 @@ import {
   ChevronRight,
   List,
   Loader2,
+  MapPin,
   Maximize2,
   MessageSquarePlus,
   Highlighter,
@@ -39,6 +40,7 @@ import { useReaderAnnotations, locatorTarget } from '@/composables/useReaderAnno
 import { useReaderAiSession } from '@/composables/useReaderAiSession';
 import { useReaderPanels } from '@/composables/useReaderPanels';
 import { useReaderEngine, type ReaderError } from '@/composables/useReaderEngine';
+import { useTextLocate } from '@/composables/useTextLocate';
 import BaseModal from '@/components/BaseModal.vue';
 import ReaderAnnotationsPanel from '@/components/ReaderAnnotationsPanel.vue';
 import AiPanel from '@/components/AiPanel.vue';
@@ -107,12 +109,15 @@ const { scheduleSave, flushSave, startSaveHeartbeat, handleVisibility, reset, di
 const chapterLabel = computed(() => location.value?.chapterTitle || CHAPTER_LABEL);
 
 let aiSession: ReturnType<typeof useReaderAiSession> | undefined;
-const { tocOpen, styleOpen, notesOpen, closePanels, closeOtherPanels, openPanel } =
+let locateSession: ReturnType<typeof useTextLocate> | undefined;
+const { tocOpen, styleOpen, notesOpen, closePanels, closeOtherPanels, openPanel, rememberFocus } =
   useReaderPanels({
     isAiOpen: () => aiSession?.aiOpen.value ?? false,
     closeAi: async () => {
       await aiSession?.closeAiPanel();
     },
+    isLocateOpen: () => locateSession?.open.value ?? false,
+    closeLocate: () => locateSession?.close(),
   });
 
 let openNoteEditorFn: (annotation: Annotation) => void = () => {};
@@ -196,6 +201,114 @@ const ai = useReaderAiSession({
 const { aiOpen, aiSelection, aiRequest, aiPanelRef, openAiPanel, closeAiPanel, openAiNoteDoc } = ai;
 aiSession = ai;
 
+const locate = useTextLocate({
+  book: () => book.value,
+  engine: () => engine.value,
+  toc: () => toc.value,
+  location: () => location.value,
+  isPdf: () => isPdf.value,
+  bookId: () => book.value?.id ?? null,
+  toast: (text, type) => ui.toast(text, type),
+  beforeOpen: () => {
+    closeOtherPanels();
+    if (aiOpen.value) void closeAiPanel();
+  },
+  openBookAt: (id, text, percentValue, chapter) => {
+    if (!id) return;
+    const query: Record<string, string> = { locate: text };
+    if (percentValue !== null && Number.isFinite(percentValue)) query.pct = String(percentValue);
+    if (chapter) query.ch = chapter;
+    void router.push({ path: `/read/${id}`, query });
+  },
+});
+locateSession = locate;
+const locateOpen = locate.open;
+const locateQuery = locate.query;
+const locateScope = locate.scope;
+const locateBusy = locate.busy;
+const locateStatus = locate.status;
+const locateMessage = locate.message;
+const locateCandidates = locate.candidates;
+const locateNearMisses = locate.nearMisses;
+const locateActive = locate.activeIndex;
+const locateShort = locate.short;
+const locateProgress = locate.progress;
+const locateProgressStage = locate.progressStage;
+const locateProgressDetail = locate.progressDetail;
+const locateProgressPercent = locate.progressPercent;
+const locateNotice = locate.notice;
+const locateExporting = locate.exporting;
+const locateCanExport = locate.canExport;
+const locateHistory = locate.history;
+const locateClipboardFilled = locate.clipboardFilled;
+const locateAiAssist = locate.aiAssist;
+const locateAiKeywords = locate.aiKeywords;
+const locateSkippedNote = locate.skippedNote;
+const locateInput = ref<HTMLTextAreaElement | null>(null);
+
+/** 跨书跳转过来时：引擎就绪后按 query 里的 locate/pct/ch 在本书重新定位并闪烁。 */
+let locateResumeHandled = '';
+function consumeLocateQuery() {
+  const raw = route.query.locate;
+  if (!raw) return;
+  const key = `${bookId.value}:${String(raw)}:${String(route.query.pct ?? '')}:${String(route.query.ch ?? '')}`;
+  if (locateResumeHandled === key) return;
+  locateResumeHandled = key;
+  const text = String(raw);
+  const pctRaw = route.query.pct;
+  const pctValue = pctRaw !== undefined && pctRaw !== '' && Number.isFinite(Number(pctRaw)) ? Number(pctRaw) : null;
+  const chapter = typeof route.query.ch === 'string' ? route.query.ch : null;
+  const rest = { ...route.query };
+  delete rest.locate;
+  delete rest.pct;
+  delete rest.ch;
+  void router.replace({ path: route.path, query: rest });
+  void nextTick().then(() => locate.resumeFromQuery(text, pctValue, chapter));
+}
+watch(engineReady, (ready) => {
+  if (ready) consumeLocateQuery();
+});
+
+function openLocate(mode: 'toggle' | 'focus' = 'toggle', event?: MouseEvent) {
+  rememberFocus((event?.currentTarget as HTMLElement | null) ?? null);
+  if (!locateOpen.value) locate.openPanel();
+  else if (mode === 'toggle') {
+    locate.close();
+    return;
+  }
+  void nextTick(() => locateInput.value?.focus());
+}
+
+/** 面板内的键盘操作：Ctrl/Cmd+Enter 定位，↑↓ 选候选，Enter 跳转。 */
+function handleLocateKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closePanels();
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && (event.key === 'f' || event.key === 'F')) {
+    event.preventDefault();
+    return;
+  }
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    void locate.submit();
+    return;
+  }
+  const tag = (event.target as HTMLElement | null)?.tagName;
+  if (tag === 'TEXTAREA' || tag === 'INPUT') return;
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    locate.moveActive(1);
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    locate.moveActive(-1);
+  } else if (event.key === 'Enter') {
+    event.preventDefault();
+    locate.confirmActive();
+  }
+}
+
 const { loadReader, destroy: destroyReader } = useReaderEngine({
   bookId: () => bookId.value,
   book,
@@ -274,10 +387,16 @@ async function applyNoteTarget(targetEngine: ReaderEngine) {
 }
 
 function handleKey(event: KeyboardEvent) {
+  // 先处理快捷键，保证在输入框里按 Ctrl/Cmd+F 也不会触发 WebView 原生查找。
+  if ((event.ctrlKey || event.metaKey) && (event.key === 'f' || event.key === 'F')) {
+    event.preventDefault();
+    openLocate('focus');
+    return;
+  }
   const target = event.target as HTMLElement | null;
   if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
   if (event.key === 'Escape') {
-    if (tocOpen.value || styleOpen.value || notesOpen.value || aiOpen.value) {
+    if (tocOpen.value || styleOpen.value || notesOpen.value || aiOpen.value || locateOpen.value) {
       event.preventDefault();
       closePanels();
     }
@@ -421,6 +540,18 @@ onBeforeUnmount(() => {
         </button>
         <button
           class="reader-icon-btn"
+          :class="{ active: locateOpen }"
+          type="button"
+          aria-label="定位"
+          :aria-expanded="locateOpen"
+          title="定位到正文（Ctrl+F）"
+          :disabled="!engineReady"
+          @click="openLocate('toggle', $event)"
+        >
+          <MapPin :size="19" />
+        </button>
+        <button
+          class="reader-icon-btn"
           type="button"
           aria-label="目录"
           :aria-expanded="tocOpen"
@@ -486,7 +617,11 @@ onBeforeUnmount(() => {
     </footer>
 
     <Transition name="fade">
-      <div v-if="tocOpen || styleOpen || notesOpen || aiOpen" class="reader-backdrop" @mousedown.self="closePanels()"></div>
+      <div
+        v-if="tocOpen || styleOpen || notesOpen || aiOpen || locateOpen"
+        class="reader-backdrop"
+        @mousedown.self="closePanels()"
+      ></div>
     </Transition>
 
     <Transition name="reader-panel">
@@ -511,6 +646,192 @@ onBeforeUnmount(() => {
           </button>
           <p v-if="!toc.length" class="reader-panel-empty">这本书没有提供目录。</p>
         </nav>
+      </aside>
+    </Transition>
+
+    <Transition name="reader-panel">
+      <aside
+        v-if="locateOpen"
+        class="reader-toc-panel reader-locate-panel"
+        aria-label="定位到正文"
+        @keydown="handleLocateKeydown"
+      >
+        <header class="reader-panel-head">
+          <h2>定位到正文</h2>
+          <button class="reader-icon-btn small" type="button" aria-label="关闭定位" @click="closePanels()">
+            <X :size="17" />
+          </button>
+        </header>
+
+        <div class="reader-locate-form">
+          <textarea
+            ref="locateInput"
+            v-model="locateQuery"
+            class="reader-locate-input"
+            rows="3"
+            spellcheck="false"
+            :placeholder="locateAiAssist ? '用一两句话描述你记得的大意…' : '粘贴在别处看到的原文…'"
+          ></textarea>
+          <p v-if="locateClipboardFilled" class="reader-locate-hint is-clipboard">
+            已从剪贴板自动填入，确认后点「定位」。
+          </p>
+          <div class="reader-locate-scope" role="group" aria-label="定位范围">
+            <button
+              type="button"
+              class="reader-choice"
+              :class="{ active: locateScope === 'book' }"
+              :aria-pressed="locateScope === 'book'"
+              @click="locateScope = 'book'"
+            >
+              全书
+            </button>
+            <button
+              type="button"
+              class="reader-choice"
+              :class="{ active: locateScope === 'chapter' }"
+              :aria-pressed="locateScope === 'chapter'"
+              @click="locateScope = 'chapter'"
+            >
+              本章
+            </button>
+            <button
+              type="button"
+              class="reader-choice"
+              :class="{ active: locateScope === 'library' }"
+              :aria-pressed="locateScope === 'library'"
+              title="在整个书库（不含当前这本）里查找"
+              @click="locateScope = 'library'"
+            >
+              书库
+            </button>
+          </div>
+          <label class="reader-locate-ai">
+            <input v-model="locateAiAssist" type="checkbox" :disabled="locateBusy" />
+            <span>只记得大意？用 AI 先想关键词</span>
+          </label>
+          <p v-if="locateAiAssist" class="reader-locate-hint is-ai">
+            仅把上面的大意描述发给已配置的 AI 服务生成关键词；书籍正文不会上传，匹配仍在本机完成。
+          </p>
+          <div class="reader-locate-form-actions">
+            <button class="reader-locate-submit" type="button" :disabled="locateBusy" @click="locate.submit()">
+              <MapPin :size="14" />
+              {{ locateBusy ? '定位中…' : '定位' }}
+            </button>
+            <button
+              v-if="locateBusy && (locateProgress || locateProgressStage)"
+              class="reader-locate-cancel"
+              type="button"
+              @click="locate.cancel()"
+            >
+              取消
+            </button>
+          </div>
+          <div
+            v-if="locateBusy && locateProgress"
+            class="reader-locate-progress"
+            role="progressbar"
+            :aria-valuenow="locateProgressPercent"
+            aria-valuemin="0"
+            aria-valuemax="100"
+          >
+            <div class="reader-locate-progress-track">
+              <div class="reader-locate-progress-bar" :style="{ width: `${locateProgressPercent}%` }"></div>
+            </div>
+            <span class="reader-locate-progress-text">
+              {{ locateProgressStage || '正在建立文本索引' }} {{ locateProgress.done }} / {{ locateProgress.total }}（{{ locateProgressPercent }}%）
+            </span>
+            <span v-if="locateProgressDetail" class="reader-locate-progress-detail">{{ locateProgressDetail }}</span>
+          </div>
+          <p v-else-if="locateBusy && locateProgressStage" class="reader-locate-hint">
+            {{ locateProgressStage }}
+          </p>
+          <p class="reader-locate-tip">
+            也可以输入「第12章」「42%」「p.120」直接跳转；「书库」可查找其他书。全书/本章全程本地处理，不联网。
+          </p>
+        </div>
+
+        <div class="reader-locate-results">
+          <p v-if="locateMessage" class="reader-locate-hint is-error">{{ locateMessage }}</p>
+          <p v-if="locateNotice" class="reader-locate-hint">{{ locateNotice }}</p>
+          <p v-if="locateAiKeywords.length" class="reader-locate-hint is-ai">
+            AI 关键词：{{ locateAiKeywords.join('、') }}
+          </p>
+          <p v-if="locateSkippedNote" class="reader-locate-hint">{{ locateSkippedNote }}</p>
+          <div v-if="locateCanExport && !locateBusy" class="reader-locate-result-actions">
+            <button type="button" class="reader-locate-action" @click="locate.copyResults()">
+              复制结果
+            </button>
+            <button
+              type="button"
+              class="reader-locate-action"
+              :disabled="locateExporting"
+              @click="locate.exportResults()"
+            >
+              {{ locateExporting ? '导出中…' : '导出 .md' }}
+            </button>
+          </div>
+
+          <div v-if="locateHistory.length && locateStatus === 'idle' && !locateBusy" class="reader-locate-history">
+            <p class="reader-locate-history-title">最近定位</p>
+            <button
+              v-for="entry in locateHistory"
+              :key="entry.id"
+              class="reader-locate-history-item"
+              type="button"
+              :title="entry.query"
+              @click="locate.useHistory(entry)"
+            >
+              {{ entry.query }}
+            </button>
+          </div>
+
+          <button
+            v-for="(item, index) in locateCandidates"
+            :key="`hit-${index}`"
+            class="reader-locate-item"
+            :class="{ active: index === locateActive }"
+            type="button"
+            @click="locate.jumpTo(item)"
+          >
+            <div class="reader-locate-item-head">
+              <span v-if="item.bookTitle" class="reader-locate-book">《{{ item.bookTitle }}》</span>
+              <span class="reader-locate-chapter">{{ item.chapterTitle }}</span>
+              <span v-if="item.percentText" class="reader-locate-percent">{{ item.percentText }}</span>
+              <span class="reader-locate-tag" :class="{ exact: item.exact }">
+                {{ item.exact ? '精确' : `近似 ${item.scoreText}` }}
+              </span>
+            </div>
+            <p class="reader-locate-excerpt">
+              {{ item.before }}<mark>{{ item.match }}</mark>{{ item.after }}
+            </p>
+          </button>
+
+          <p v-if="locateStatus === 'empty' && locateNearMisses.length" class="reader-locate-hint">
+            没找到完全一致的内容。可能是译本、OCR 或改写差异，下面是 3 段最相近的位置：
+          </p>
+          <p v-else-if="locateStatus === 'empty'" class="reader-panel-empty">
+            没找到完全一致的内容。可以多粘贴几个字，或换成其他范围再试。
+          </p>
+
+          <button
+            v-for="(item, index) in locateNearMisses"
+            :key="`near-${index}`"
+            class="reader-locate-item is-near"
+            type="button"
+            @click="locate.jumpTo(item)"
+          >
+            <div class="reader-locate-item-head">
+              <span v-if="item.bookTitle" class="reader-locate-book">《{{ item.bookTitle }}》</span>
+              <span class="reader-locate-chapter">可能出自 {{ item.chapterTitle }}</span>
+              <span v-if="item.percentText" class="reader-locate-percent">{{ item.percentText }}</span>
+            </div>
+            <p class="reader-locate-excerpt">
+              {{ item.before }}<mark>{{ item.match }}</mark>{{ item.after }}
+            </p>
+          </button>
+
+          <p v-if="locateShort" class="reader-locate-hint">命中较多，多粘贴几个字能更准。</p>
+        </div>
       </aside>
     </Transition>
 

@@ -60,6 +60,144 @@
   color: #161d1a;
 }
 
+/* ---------- 软件更新 ---------- */
+.update-field {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 14px;
+}
+
+.update-field > span {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.update-field small {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.update-status {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.update-status.is-ok {
+  color: var(--accent);
+}
+
+.update-status.is-bad {
+  color: var(--danger, #c0392b);
+}
+
+.update-progress {
+  margin-top: 12px;
+  display: grid;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.update-progress-track {
+  height: 6px;
+  border-radius: 99px;
+  overflow: hidden;
+  background: var(--border);
+}
+
+.update-progress-bar {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.15s linear;
+}
+
+.update-note {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-muted);
+  display: grid;
+  gap: 12px;
+}
+
+.update-note-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.update-note-head strong {
+  font-size: 13px;
+}
+
+.update-meta {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.update-notes {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.update-asset,
+.update-downloaded {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.update-asset strong,
+.update-downloaded strong {
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.update-asset p,
+.update-downloaded p {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.update-asset-missing {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.update-downloaded {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.update-path {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+
 .theme-preview {
   grid-row: span 2;
   width: 16px;
@@ -153,6 +291,13 @@
   font-family: "Cascadia Code", Consolas, monospace;
   word-break: break-all;
   line-height: 1.5;
+}
+
+.path-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--text-tertiary);
 }
 
 .settings-hint {

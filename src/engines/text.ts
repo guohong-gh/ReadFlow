@@ -7,7 +7,16 @@ import type {
   ReaderStyle,
   ReaderTocItem,
 } from '@/types';
-import type { OpenTextOptions, ReaderEngine } from '@/engines/reader';
+import type { OpenTextOptions, LocateHit, LocateOptions, ReaderEngine } from '@/engines/reader';
+import {
+  createTextIndex,
+  excerptAround,
+  normIndexOf,
+  rawSpan,
+  searchIndex,
+  type LocateMatch,
+  type TextIndex,
+} from '@/services/textLocate';
 
 const PAGE_STEP = 0.86;
 const MAX_PARAGRAPH = 2400;
@@ -196,6 +205,13 @@ class TextReader implements ReaderEngine {
   private spacer: HTMLElement | null = null;
   private raf = 0;
   private destroyed = false;
+  /** 定位用的全文：正文块按顺序以换行拼接，偏移与 blockSpans 一致 */
+  private searchText = '';
+  private readonly blockSpans = new Map<HTMLElement, { start: number; end: number }>();
+  private readonly blockList: Array<{ block: HTMLElement; start: number; end: number }> = [];
+  private textIndex: TextIndex | null = null;
+  private flashMark: HTMLElement | null = null;
+  private flashTimer = 0;
 
   constructor(
     container: HTMLElement,
@@ -230,10 +246,18 @@ class TextReader implements ReaderEngine {
   private collectBlocks(): void {
     const children = Array.from(this.contentEl.children) as HTMLElement[];
     let offset = 0;
+    let distance = 0;
     for (const child of children) {
       child.dataset.offset = String(offset);
       this.blocks.push(child);
       offset += Math.max(1, (child.textContent ?? '').length);
+      // 定位用的全文与块级 data-offset 分开维护：前者要保留段间换行，后者是进度恢复的口径。
+      const text = child.textContent ?? '';
+      const span = { start: distance, end: distance + text.length };
+      this.blockSpans.set(child, span);
+      this.blockList.push({ block: child, ...span });
+      this.searchText += `${text}\n`;
+      distance = span.end + 1;
     }
     this.totalPages = this.pageCount();
   }
@@ -569,6 +593,192 @@ class TextReader implements ReaderEngine {
     this.emit();
   }
 
+  private ensureIndex(): TextIndex {
+    this.textIndex ??= createTextIndex(this.searchText);
+    return this.textIndex;
+  }
+
+  private blockAt(offset: number): HTMLElement | null {
+    if (!this.blockList.length) return null;
+    let low = 0;
+    let high = this.blockList.length - 1;
+    let found = this.blockList[0];
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      const entry = this.blockList[mid];
+      if (entry.start <= offset) {
+        found = entry;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+    return found.block;
+  }
+
+  /** 当前章节在全文里的区间；目录项对应标题块。 */
+  private chapterRange(): { start: number; end: number } | null {
+    const entries: Array<{ start: number; end: number }> = [];
+    for (const item of this.toc) {
+      const target = this.targetFor(item);
+      const span = target ? this.blockSpans.get(target) : undefined;
+      if (span) entries.push(span);
+    }
+    if (!entries.length) return null;
+    entries.sort((a, b) => a.start - b.start);
+    for (let index = 0; index < entries.length; index += 1) {
+      const next = entries[index + 1];
+      if (this.currentOffset >= entries[index].start && (!next || this.currentOffset < next.start)) {
+        return next ? { start: entries[index].start, end: next.start } : entries[index];
+      }
+    }
+    return entries[entries.length - 1];
+  }
+
+  private chapterLabelAt(offset: number): string | null {
+    let label: string | null = this.toc[0]?.label ?? null;
+    let best = -1;
+    for (const item of this.toc) {
+      const target = this.targetFor(item);
+      const span = target ? this.blockSpans.get(target) : undefined;
+      if (!span || span.start > offset || span.start < best) continue;
+      best = span.start;
+      label = item.label;
+    }
+    return label;
+  }
+
+  /**
+   * TXT 的进度百分比是「滚动比例」而不是「字数比例」（页脚与保存的 percent 都用它），
+   * 因此候选的百分比也按命中块在滚动高度里的位置估算，跳转后页脚数值才不会对不上。
+   */
+  private percentAtBlock(block: HTMLElement | null): number {
+    if (!block) return 0;
+    const maxScroll = this.maxScroll();
+    if (maxScroll <= 2) return 0;
+    return clamp(this.blockTop(block) / maxScroll, 0, 1);
+  }
+
+  private hitFor(index: TextIndex, match: LocateMatch): LocateHit {
+    const span = rawSpan(this.searchText, index.norm, match.start, match.end);
+    const block = this.blockAt(span.start);
+    const excerpt = excerptAround(this.searchText, span.start, span.end, 24);
+    return {
+      // 命中块的开头；display 已支持 offset:N，块内精确定位交给 flash。
+      target: `offset:${block?.dataset.offset ?? '0'}`,
+      chapterTitle: this.chapterLabelAt(span.start),
+      percent: this.percentAtBlock(block),
+      excerpt: excerpt.text,
+      excerptSpan: { start: excerpt.matchStart, end: excerpt.matchEnd },
+      score: match.score,
+      exact: match.exact,
+      span,
+    };
+  }
+
+  async locateText(query: string, options: LocateOptions): Promise<LocateHit[]> {
+    if (this.destroyed || !this.searchText) return [];
+    const index = this.ensureIndex();
+    let window: { start: number; end: number } | undefined;
+    if (options.scope === 'chapter') {
+      const range = this.chapterRange();
+      if (range) {
+        window = {
+          start: normIndexOf(index.norm, range.start),
+          end: Math.min(index.norm.text.length, normIndexOf(index.norm, range.end)),
+        };
+      }
+    }
+    const outcome = searchIndex(index, query, { limit: options.limit ?? 5, window });
+    if (outcome.matches.length) return outcome.matches.map((match) => this.hitFor(index, match));
+    // 无命中时给面板 3 条最相近段落，提示可能是译本或 OCR 差异。
+    return outcome.nearMisses.map((match) => ({ ...this.hitFor(index, match), nearMiss: true }));
+  }
+
+  async locatePercent(percent: number): Promise<LocateHit | null> {
+    if (this.destroyed || !this.blocks.length) return null;
+    const clamped = Math.min(1, Math.max(0, percent));
+    // 与页脚百分比同一口径：直接滚到 maxScroll 的对应比例，不建索引、不换算字数。
+    this.removeSpacer();
+    this.scrollEl.scrollTop = Math.round(clamped * this.maxScroll());
+    await this.afterScroll();
+    const current = this.location();
+    return {
+      target: `offset:${current.charOffset}`,
+      chapterTitle: current.chapterTitle,
+      percent: current.percent,
+      excerpt: '',
+      score: 1,
+      exact: true,
+    };
+  }
+
+  flash(hit: LocateHit): void {
+    if (this.destroyed || !hit.span) return;
+    this.clearFlash();
+    const block = this.blockAt(hit.span.start);
+    const span = block ? this.blockSpans.get(block) : undefined;
+    if (!block || !span) return;
+    const from = Math.max(0, hit.span.start - span.start);
+    const to = Math.min(span.end - span.start, Math.max(from + 1, hit.span.end - span.start));
+    const mark = this.wrapTextRange(block, from, to);
+    if (!mark) return;
+    this.flashMark = mark;
+    this.flashTimer = window.setTimeout(() => this.clearFlash(), 1200);
+  }
+
+  private clearFlash(): void {
+    if (this.flashTimer) {
+      window.clearTimeout(this.flashTimer);
+      this.flashTimer = 0;
+    }
+    const mark = this.flashMark;
+    this.flashMark = null;
+    if (!mark?.parentNode) return;
+    mark.replaceWith(...Array.from(mark.childNodes));
+    this.contentEl.normalize();
+  }
+
+  /** 在块内按字符区间包一层 mark，用于一次性闪烁（不写标注、不落库）。 */
+  private wrapTextRange(root: HTMLElement, from: number, to: number): HTMLElement | null {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let consumed = 0;
+    let startNode: Text | null = null;
+    let startOffset = 0;
+    let endNode: Text | null = null;
+    let endOffset = 0;
+    let node: Node | null = walker.nextNode();
+    while (node) {
+      const text = node as Text;
+      const nodeStart = consumed;
+      const nodeEnd = consumed + text.length;
+      if (!startNode && from >= nodeStart && from < nodeEnd) {
+        startNode = text;
+        startOffset = from - nodeStart;
+      }
+      if (to > nodeStart && to <= nodeEnd) {
+        endNode = text;
+        endOffset = to - nodeStart;
+        break;
+      }
+      consumed = nodeEnd;
+      node = walker.nextNode();
+    }
+    if (!startNode || !endNode) return null;
+    try {
+      const range = document.createRange();
+      range.setStart(startNode, startOffset);
+      range.setEnd(endNode, endOffset);
+      const mark = document.createElement('mark');
+      mark.className = 'reader-locate-flash';
+      mark.appendChild(range.extractContents());
+      range.insertNode(mark);
+      return mark;
+    } catch {
+      return null;
+    }
+  }
+
   onSelection(callback: (selection: ReaderSelection | null) => void): () => void {
     this.selectionListeners.add(callback);
     return () => this.selectionListeners.delete(callback);
@@ -612,6 +822,8 @@ class TextReader implements ReaderEngine {
   async destroy(): Promise<void> {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.clearFlash();
+    this.textIndex = null;
     if (this.raf) cancelAnimationFrame(this.raf);
     this.scrollEl.removeEventListener('scroll', this.onScroll);
     this.scrollEl.removeEventListener('pointerup', this.onPointerUp);

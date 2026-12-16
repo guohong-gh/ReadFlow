@@ -1,6 +1,6 @@
 # ReadFlow
 
-本地优先的 Windows AI 电子书阅读器。书籍只登记原文件路径，不上传、不复制；数据存本机 SQLite；阅读与笔记离线可用，AI 能力按需接入 OpenAI 兼容接口。
+本地优先的 Windows AI 电子书阅读器。导入时把书复制到安装目录的 `books\`，原始文件不做修改；数据存本机 SQLite；阅读与笔记离线可用，AI 能力按需接入 OpenAI 兼容接口。
 
 当前状态：**阶段 1–5 已完成；阶段 6（测试、兼容、打包、发布准备）已交付 0.9.3 发布候选。四种格式均可阅读、标注、做笔记并接入 OpenAI 兼容 AI；AI 阅读助手已接入真实 DeepSeek（服务商与模型下拉、Key 掩码可查、一键保存并测试、思考模式可关闭），四类划词动作与多轮、停止、存笔记均用真实服务跑通；20 个样本逐一打开 26/26，扩展 E2E 33/33。NSIS 安装包已内置 WebView2 引导程序，并落地真实 CSP；安装包与绿色免安装版已构建，当前 Windows 11 实机完成启动、安装与卸载验证，CSP 下 EPUB 标注回归 12/12。干净 Windows 10/11 验证尚未执行，因此版本保持 0.9.3 候选版，正式 1.0.0 需先完成该验证。**
 
@@ -29,9 +29,14 @@
 - **封面**：EPUB 封面、PDF 首页渲染；封面落盘到应用数据目录，不放数据库。
 - **安全删除**：删除只移除记录与封面，**不删除原始电子书**；笔记保留为独立资产。
 - **主题与布局**：明亮 / 暗色 / 暖色；1280×720 至 1920×1080 无横向溢出；阅读器 iframe 注入 `script-src 'none'` CSP，不执行书籍内脚本。
-- **持久化**：书籍、分类、收藏、阅读状态、阅读位置、阅读设置、主题、窗口尺寸、标注跨进程保留。
+- **文本定位（P0 + P1 + P2 + P3）**：阅读页工具栏「定位」或 `Ctrl/Cmd+F` 打开面板，粘贴在别处看到的原文即可在本书内找到并跳转，命中处闪烁高亮约 1.2s（TXT/EPUB 文字高亮，PDF 按命中文本坐标画矩形块）；支持全书/本章/书库范围切换、候选按分数排序（章节名/书名 + 百分比 + 命中上下文 + 精确/近似标记），无命中时给出 3 段最相近的段落；输入 `第12章`、`42%`、`p.120` 可直接跳转；面板打开或只浏览候选不改动阅读进度。
+  - P1：PDF 命中矩形闪烁、首次建索引进度条（PDF 按页 / EPUB 按章）、PDF/EPUB 文本索引缓存到 `textcache/`（二次打开直接复用）、按书保存最近 5 条定位历史（迁移 v4 `locate_history`）、剪贴板像正文时自动填入并提示。
+  - P2：繁简/异体字映射（OpenCC 3221 条单字繁→简，繁体查询可命中简体原文）；「书库」跨书定位（排除当前书，命中显示书名，点击打开目标书并自动定位闪烁；超 32MB TXT / 256MB EPUB / 512MB PDF 跳过并提示，PDF 256–512MB 提示改书内定位）；AI 辅助「只记得大意」（默认关闭、每次开面板重置，显式勾选后**仅把用户输入的大意描述**发给已配置的 AI 服务生成最多 5 个关键词，不发送书名、正文或位置，匹配仍在本机完成；无 Key/取消有明确提示）。
+  - P3：候选结果可「复制结果」为 Markdown 或「导出 .md」（系统保存对话框，仅允许 `.md/.markdown/.txt`、≤2MB）；扫描版 PDF 明确提示先做 OCR；单本建索引显示当前页/章细节并可取消，跨书检索显示当前书名与按章/按页进度，可随时「取消」并停止后台抽取、不写缓存。
+- **软件更新（GitHub Releases）**：默认更新源为 [`guohong-gh/ReadFlow`](https://github.com/guohong-gh/ReadFlow)，设置页「软件更新」也可改填其他公开 GitHub 仓库 `owner/repo`（或粘贴完整仓库链接）。点击「检查更新」从 GitHub 最新 Release 获取版本、更新说明与 Windows 安装包，展示发布日期、大小与是否提供 SHA-256；「下载安装包」显示进度并保存到 `%APPDATA%\com.readflow.app\updates\`（仅接受 GitHub Releases HTTPS 链接与 `.exe/.msi`，有 `sha256:` digest 时校验通过才落盘），下载完成后可确认启动安装程序，也可直接打开发布页。手动更新，不做静默后台更新；未签名安装包仍可能触发 SmartScreen；需要仓库已发布带 `.exe/.msi` 的 Release。
+- **持久化**：书籍、分类、收藏、阅读状态、阅读位置、阅读设置、主题、窗口尺寸、标注、定位历史跨进程保留。
 
-暂未实现：滚动/双页模式切换、全文搜索（含笔记 FTS5）、阅读历史与统计、笔记导出/双链、自动更新与代码签名；扫描 PDF 只提示无文本层，不做 OCR；真实 OpenAI 兼容 Provider 需用户凭据复验。
+暂未实现：滚动/双页模式切换、全文索引与搜索（含笔记 FTS5）、阅读历史与统计、笔记导出/双链、后台自动更新与代码签名；扫描 PDF 只提示无文字层并建议 OCR，不做 OCR；真实 OpenAI 兼容 Provider 需用户凭据复验。文本定位 P0/P1/P2/P3 均已实现；跨书检索不落盘索引（内存优先复用 textcache），AI 辅助需先在设置页配置可用 Key；软件更新需先填写可访问的 GitHub 仓库并联网。
 
 ## 技术栈
 
@@ -92,9 +97,14 @@ curl.exe -L --ssl-no-revoke -o "$env:LOCALAPPDATA\tauri\MicrosoftEdgeWebview2Set
 - `covers\`：封面文件
 - `settings.json`：主题、阅读设置与 AI Provider 配置（不含 Key；Key 在 Windows 凭据管理器）
 - `safety\`：恢复前自动生成的数据库/设置安全副本
-- 备份由用户在设置页选择目录导出，备份目录内包含 `readflow.db`、`settings.json`、`covers/` 与 `manifest.json`
+- `textcache\`：文本定位的索引缓存（PDF 页文本与坐标、EPUB 分章纯文本），仅用于加速，删除或损坏后下次定位自动重建，**不纳入备份**
+- 备份由用户在设置页选择目录导出，备份目录内包含 `readflow.db`、`settings.json`、`covers/` 与 `manifest.json`（不含 `books\` 副本与 `textcache\` 缓存）
 
-书籍原文件保持在用户原位置，ReadFlow 不复制、不改写。
+**书籍副本放在软件安装目录的 `books\` 下**（绿色版即 `ReadFlow.exe` 同级的 `books\`，安装版为安装目录）。导入、重新定位、以及升级后首次启动补建副本时都会把书复制过去，文件名是 `书名 [书籍短 ID].ext`。原始文件保持原位置、不被修改；原文件移动或删除后，ReadFlow 仍用副本阅读。
+
+- 安装目录不可写（例如装在 `Program Files` 且无写权限）时，副本回退到 `%APPDATA%\com.readflow.app\books\`，导入时会提示实际位置；设置页「数据」显示当前副本目录。
+- 想换盘或集中管理，可设置环境变量 `READFLOW_BOOKS_DIR`，副本会写到 `%READFLOW_BOOKS_DIR%\books\`。
+- 删除书架记录只删除 `books\` 内的副本，不动原始文件；备份不包含副本文件本身。
 
 ## 验收脚本
 
@@ -128,6 +138,10 @@ node scripts/mock-ai-provider.mjs  # 本地 OpenAI 兼容模拟 Provider（默�
 node scripts/e2e-phase6.mjs        # 50 项：AI 配置/密钥、四格式划词、流式/停止/错误/历史、预算与离线阅读
 node scripts/e2e-phase7.mjs        # 79 项：笔记 CRUD/Markdown、搜索筛选、四格式存笔记与跳回、AI/标注来源
 node scripts/e2e-phase8.mjs        # 33 项：12 个扩展样本、100 页/双栏/扫描 PDF、GB18030/4MB TXT、EPUB/MD 变体、性能、异常导入、备份、资源释放
+node scripts/e2e-phase9.mjs        # 50 项：定位全流程（P0~P3）、书库跨书定位与取消/复制结果、单本取消不写缓存、设置页更新源仓库校验
+node scripts/check-text-locate.mjs # 38 项纯函数断言：归一化映射、分片、三轮匹配、打分排序、无结果、输入解析、剪贴板正文判定、繁简映射与关键词解析（无需启动应用）
+node scripts/check-locate-export.mjs # 5 项纯函数断言：导出时间/文件名清洗/Markdown 报告/无候选兜底（无需启动应用）
+node scripts/check-update.mjs       # 5 项纯函数断言：GitHub 仓库链接规范化/非法拒绝、安装包大小、Release 时间与说明兜底（无需启动应用）
 node scripts/check-samples-all.mjs # 26 项：四格式 20 个样本逐一打开、导入摘要、清理后恢复 5 本基线；需开发版 1420
 node scripts/check-prod-phase8.mjs # 0.9.1 时代 45 项全流程（会重置 AI 配置，默认拒绝在真实服务商配置下运行）
 node scripts/check-prod-phase8-regression.mjs # 0.9.3 生产版阶段 3 回归 26 项
@@ -191,6 +205,7 @@ artifacts/        # 阶段验收截图
 - [阶段 4 AI 阅读助手交付报告](docs/PHASE6_REPORT.md)
 - [阶段 5 基础笔记交付报告](docs/PHASE7_REPORT.md)
 - [阶段 6 测试与发布报告](docs/PHASE8_REPORT.md)
+- [文本定位（P0~P3）设计与实现说明](docs/FEATURE_TEXT_LOCATE.md)
 - [使用说明](docs/USER_GUIDE.md)
 - [已知问题](docs/KNOWN_ISSUES.md)
 - [技术验证](docs/TECH_VERIFICATION.md)
@@ -206,10 +221,10 @@ artifacts/        # 阶段验收截图
 - 笔记搜索为前端包含匹配，未接 FTS5；超大量笔记、导出、双链与 AI 消息“已保存”徽标尚未实现。
 - 标注定位依赖原文件内容与 CFI/字符偏移；换书或大改文件后可能失效，目前无全文搜索回退。
 - 阅读位置 500ms 防抖 + 5s 心跳 + `pagehide` 冲刷；真实进程强杀、断电恢复尚未验证。
-- 备份包含数据库、封面与设置，不包含书籍原文件；`VACUUM INTO` 在超大数据量、路径含引号等场景尚未测试。
+- 备份包含数据库、封面与设置，不包含书籍文件（原文件与 `books\` 副本）；`VACUUM INTO` 在超大数据量、路径含引号等场景尚未测试。
 - identifier 为 `com.readflow.app`，Tauri 对以 `.app` 结尾的标识给出警告；Windows 无影响，macOS 打包前需调整（会改变数据目录）。
 - 原生文件选择对话框与真实 OS 拖拽尚未自动化验证；导入管线通过 DEV-only `window.__readflowDev` 验证。
 - `pnpm tauri dev` 与 `pnpm tauri build --debug` 共用 `src-tauri/target/debug/readflow.exe`；运行 dev 会覆盖生产资源版，需生产验收时先停止 dev 再构建。
 - 质量门槛为 ESLint、vue-tsc、构建、真实运行与 E2E。
 - 主文档已下发 CSP（`default-src 'self'`，保留 `script-src 'unsafe-inline'` 以兼容 EPUB blob iframe 内的 epub.js 注入）；EPUB iframe 自身仍用 `script-src 'none'` 阻止书籍内脚本。CSP 下 EPUB 划词/高亮/悬停/删除已在生产版验证 12/12，但尚无独立的 XSS 渗透测试。
-- **兼容性缺口**：0.9.3 安装包与便携版只在当前 Windows 11（build 26300）验证；未在干净 Windows 10、干净 Windows 11 或旧版 WebView2 上执行。安装包已内置 WebView2 引导程序，可降低“干净 Win10 装完打不开”的风险，但该路径本身未在干净环境实测。安装包未签名，SmartScreen 可能提示未知发布者；未接入自动更新。正式 1.0.0 前必须补齐干净环境验证。
+- **兼容性缺口**：0.9.3 安装包与便携版只在当前 Windows 11（build 26300）验证；未在干净 Windows 10、干净 Windows 11 或旧版 WebView2 上执行。安装包已内置 WebView2 引导程序，可降低“干净 Win10 装完打不开”的风险，但该路径本身未在干净环境实测。安装包未签名，SmartScreen 可能提示未知发布者；已提供设置页手动检查并从 GitHub Releases 下载安装包（0.9.5 未发布），未做后台静默自动更新，真实仓库发布链路待验证。正式 1.0.0 前必须补齐干净环境验证。

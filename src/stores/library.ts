@@ -3,6 +3,7 @@ import { defineStore } from 'pinia';
 import type { Book, BookStatus, Category, ImportSummary } from '@/types';
 import {
   addCategory,
+  backfillBookCopies,
   checkMissingFiles,
   loadLibrary,
   relocateBook,
@@ -85,6 +86,7 @@ export const useLibraryStore = defineStore('library', () => {
       if (!checkedOnce.value) {
         checkedOnce.value = true;
         books.value = await checkMissingFiles(books.value);
+        void backfillCopies();
       }
     } catch (err) {
       error.value = messageOf(err);
@@ -102,6 +104,7 @@ export const useLibraryStore = defineStore('library', () => {
       categories.value = data.categories;
       error.value = null;
       ui.toast('书架已刷新', 'success');
+      void backfillCopies();
     } catch (err) {
       error.value = messageOf(err);
       ui.toast(`刷新失败：${error.value}`, 'error');
@@ -224,6 +227,15 @@ export const useLibraryStore = defineStore('library', () => {
   async function setViewMode(mode: ViewMode) {
     viewMode.value = mode;
     await writeSetting('viewMode', mode);
+  }
+
+  /** 后台补齐旧记录的本地副本，不阻塞书架展示。 */
+  async function backfillCopies() {
+    try {
+      await backfillBookCopies(books.value, (id, storagePath) => updateLocal(id, { storagePath }));
+    } catch {
+      /* 补建失败保持原文件引用，不打扰用户 */
+    }
   }
 
   function updateLocal(id: string, patch: Partial<Book>) {

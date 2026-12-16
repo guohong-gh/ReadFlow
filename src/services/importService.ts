@@ -1,11 +1,16 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Book, BookFormat, ImportOutcome, ImportSummary, InspectResult } from '@/types';
 import { extractMetadata, fileNameOf } from '@/services/metadata';
+import { createBookCopy, deleteBookCopy } from '@/services/bookStorage';
 import { errorMessage as asMessage } from '@/utils/error';
 import { findByHash, insertBook } from '@/database/repositories/books';
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+function withWarning(current: string | undefined, next: string): string {
+  return current ? `${current}；${next}` : next;
 }
 
 async function inspect(path: string): Promise<InspectResult> {
@@ -54,24 +59,37 @@ async function importOne(path: string): Promise<ImportOutcome> {
 
   const id = crypto.randomUUID();
   const timestamp = nowIso();
+  const title = meta.title || fileNameOf(path);
 
-  // 先落封面再写记录：books 单表插入，避免“有记录无封面”的中间态；
-  // 若插入失败则清理刚写入的封面文件。
+  // 顺序：封面 → 副本 → 记录。任一步失败只降级并提示，不阻断导入；
+  // 记录写入失败时清理已落盘的文件，避免留下孤儿文件。
   let coverPath: string | null = null;
   if (meta.coverDataUrl) {
     try {
       coverPath = await invoke<string>('cover_save', { bookId: id, dataUrl: meta.coverDataUrl });
     } catch (err) {
-      warning = [warning, `封面保存失败：${asMessage(err)}`].filter(Boolean).join('；');
+      warning = withWarning(warning, `封面保存失败：${asMessage(err)}`);
     }
+  }
+
+  let storagePath: string | null = null;
+  try {
+    const copy = await createBookCopy(id, path, title);
+    storagePath = copy.path;
+    if (copy.fellBack) {
+      warning = withWarning(warning, `安装目录不可写，副本已保存到 ${copy.dir}`);
+    }
+  } catch (err) {
+    warning = withWarning(warning, `本地副本创建失败，将直接读取原文件：${asMessage(err)}`);
   }
 
   const book: Book = {
     id,
-    title: meta.title || fileNameOf(path),
+    title,
     author: meta.author,
     format,
     filePath: path,
+    storagePath,
     fileSize: info.size,
     fileMtime: info.mtime,
     contentHash: info.hash,
@@ -95,6 +113,7 @@ async function importOne(path: string): Promise<ImportOutcome> {
         /* 清理失败不掩盖主错误 */
       }
     }
+    await deleteBookCopy(storagePath);
     return { path, status: 'failed', message: `写入数据库失败：${asMessage(err)}` };
   }
 

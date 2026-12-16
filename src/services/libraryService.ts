@@ -11,9 +11,12 @@ import {
   updateMissingFlags,
 } from '@/database/repositories/books';
 import type { Book, BookStatus, Category, FileStat, InspectResult } from '@/types';
+import { createBookCopy, deleteBookCopy } from '@/services/bookStorage';
+import { readPathOf } from '@/utils/bookPath';
 import { mapLimit } from '@/utils/async';
 
 const STAT_CONCURRENCY = 8;
+const COPY_CONCURRENCY = 2;
 
 export async function loadLibrary(): Promise<{ books: Book[]; categories: Category[] }> {
   const [books, categories] = await Promise.all([listBooks(), listCategories()]);
@@ -24,26 +27,67 @@ export async function checkMissingFiles(books: Book[]): Promise<Book[]> {
   if (!books.length) return books;
   const stats = await mapLimit(books, STAT_CONCURRENCY, async (book) => {
     try {
-      const stat = await invoke<FileStat>('file_stat', { path: book.filePath });
-      return { book, stat };
+      const stat = await invoke<FileStat>('file_stat', { path: readPathOf(book) });
+      if (!stat.exists && book.storagePath) {
+        // 副本被手工删掉时回退原文件，并清空副本记录，等待下次补建。
+        const origin = await invoke<FileStat>('file_stat', { path: book.filePath });
+        return { book, stat: origin, lostCopy: origin.exists };
+      }
+      return { book, stat, lostCopy: false };
     } catch {
-      return { book, stat: { exists: false, size: 0, mtime: 0 } as FileStat };
+      return { book, stat: { exists: false, size: 0, mtime: 0 } as FileStat, lostCopy: false };
     }
   });
 
   const changed: Array<{ id: string; missing: boolean }> = [];
-  const updated = stats.map(({ book, stat }) => {
+  const lostCopies: string[] = [];
+  const updated = stats.map(({ book, stat, lostCopy }) => {
     const missing = !stat.exists;
     if (missing !== book.missing) {
       changed.push({ id: book.id, missing });
     }
-    return missing === book.missing ? book : { ...book, missing };
+    if (lostCopy) lostCopies.push(book.id);
+    if (missing === book.missing && !lostCopy) return book;
+    return { ...book, missing, ...(lostCopy ? { storagePath: null } : {}) };
   });
 
   if (changed.length) {
     await updateMissingFlags(changed);
   }
+  if (lostCopies.length) {
+    await mapLimit(lostCopies, 4, async (id) => {
+      try {
+        await updateBook(id, { storagePath: null });
+      } catch {
+        /* 清空副本记录失败不影响本次展示 */
+      }
+    });
+  }
   return updated;
+}
+
+/**
+ * 为没有副本的记录补建副本（升级前导入、或副本被清掉的书）。
+ * 原文件已不可读时保持引用模式，下次启动继续尝试。
+ */
+export async function backfillBookCopies(
+  books: Book[],
+  onCopied: (id: string, storagePath: string) => void,
+): Promise<number> {
+  const pending = books.filter((book) => !book.storagePath && !book.missing);
+  if (!pending.length) return 0;
+  let done = 0;
+  await mapLimit(pending, COPY_CONCURRENCY, async (book) => {
+    try {
+      const copy = await createBookCopy(book.id, book.filePath, book.title);
+      await updateBook(book.id, { storagePath: copy.path });
+      onCopied(book.id, copy.path);
+      done += 1;
+    } catch {
+      /* 单本失败不影响其它书；保持原文件引用 */
+    }
+  });
+  return done;
 }
 
 export async function setBookStatus(id: string, status: BookStatus): Promise<void> {
@@ -69,6 +113,8 @@ export async function removeBookRecord(id: string): Promise<void> {
       /* 封面清理失败不影响记录删除 */
     }
   }
+  // 只删 books 目录内的副本，原始文件始终保留。
+  await deleteBookCopy(book.storagePath);
 }
 
 export interface RelocateResult {
@@ -90,8 +136,20 @@ export async function relocateBook(
     throw { code: 'HASH_MISMATCH', message: '新文件内容与原书记录不一致' };
   }
 
+  // 重新定位后按新文件重建副本；副本创建失败时退回引用原文件。
+  let storagePath: string | null;
+  try {
+    storagePath = (await createBookCopy(id, newPath, book.title)).path;
+  } catch {
+    storagePath = null;
+  }
+  if (book.storagePath && book.storagePath !== storagePath) {
+    await deleteBookCopy(book.storagePath);
+  }
+
   await updateBook(id, {
     filePath: newPath,
+    storagePath,
     fileSize: info.size,
     fileMtime: info.mtime,
     contentHash: info.hash,

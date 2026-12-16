@@ -10,13 +10,13 @@
 2. 时间统一 ISO-8601 UTC 字符串（`2026-12-14T00:24:05Z`）。
 3. 阅读位置以 JSON 存储，`locator` 带 `v` 版本号，便于未来迁移。
 4. 写操作追求原子：单表用单语句；多表操作按显式顺序执行并在失败时补偿。`tauri-plugin-sql` 未暴露事务 API，阶段 1 不依赖外键级联。
-5. 删除书籍记录不等于删除原始文件；原文件路径只读，不写入内容副本。
+5. 删除书籍记录不等于删除原始文件；原文件路径只读，删除时只清理 `books` 目录内的副本。
 
 ### 1.1 阶段 1 落地注记
 
 - 迁移 v1 `initial schema` 已真实执行；`INIT_SCHEMA` 的多语句整段建表可用（spike 中发现的执行权限问题已在正式工程按表拆分权限声明修复）。
 - 实测库：9 张表 + `_sqlx_migrations`，`journal_mode=wal`，`foreign_keys=0`（每条连接默认关闭），因此删除完全按应用层显式顺序执行。
-- 删除顺序：`ai_messages → ai_conversations → annotations → reading_progress → notes(置空 book_id、保留 book_title) → books`；最后删除封面文件，原电子书文件不动。
+- 删除顺序：`ai_messages → ai_conversations → annotations → reading_progress → locate_history → notes(置空 book_id、保留 book_title) → books`；最后删除封面文件，原电子书文件不动。
 - `cover_path` 存应用数据目录内绝对路径（`covers/{uuid}.png|jpg`），前端通过 `cover_read` 取 data URL，不把图片二进制放进数据库。
 - 阶段 1 只有 `books`、`categories` 有业务数据；阶段 2/3 已使用 `reading_progress` 与 `annotations`，其余表待后续阶段。
 
@@ -31,6 +31,7 @@ CREATE TABLE books (
   author        TEXT,
   format        TEXT NOT NULL CHECK (format IN ('epub','pdf','txt','markdown')),
   file_path     TEXT NOT NULL,
+  storage_path  TEXT,
   file_size     INTEGER NOT NULL DEFAULT 0,
   file_mtime    INTEGER,
   content_hash  TEXT,
@@ -51,7 +52,9 @@ CREATE UNIQUE INDEX idx_books_path ON books(file_path);
 ```
 
 - `content_hash`：SHA-256（前 32 位十六进制足够去重时使用完整 64 位），软删除/重导入时用于判定重复。
-- 同一路径唯一；文件被移动后由“重新定位”更新路径。
+- `file_path`：导入时的原始绝对路径，只读，用于重新定位与去重提示。
+- `storage_path`：导入时复制到 `<安装目录>/books/{书名} [{短 ID}].{ext}` 的副本路径（迁移 v3 新增）。阅读、缺失检查、删除都优先走副本；为空表示仍按 `file_path` 读取（升级前的旧记录、或副本创建失败）。安装目录不可写时复制到 `<数据目录>/books`。
+- 同一路径唯一；文件被移动后由“重新定位”更新路径并重建副本。
 - `missing=1` 时仍保留记录，允许重定位；不自动删除。
 
 ### 2.2 categories
@@ -205,6 +208,27 @@ CREATE INDEX idx_messages_conv ON ai_messages(conversation_id, seq);
 - 用户可在 AI 面板历史中删除单条会话或清空本书；只删除 `ai_messages` 与 `ai_conversations`，不影响标注与笔记。
 - 删除书籍时应用层先删 `ai_messages`，再删 `ai_conversations`（外键关闭，不依赖级联）。
 
+### 2.7.1 locate_history（迁移 v4，0.9.5 文本定位 P1）
+
+```sql
+CREATE TABLE locate_history (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  book_id       TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  query         TEXT NOT NULL,
+  kind          TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text','chapter','percent','page')),
+  target        TEXT NOT NULL,
+  chapter_title TEXT,
+  percent       REAL,
+  created_at    TEXT NOT NULL
+);
+CREATE INDEX idx_locate_history_book ON locate_history(book_id, created_at DESC);
+```
+
+- 用途：按书保存最近 5 条定位输入（跳转成功后写入；同 `book_id + query` 先去重，再插入并裁剪到 5 条），面板空闲态展示，点一条等于填回输入并重新定位。
+- `kind` 对应 `parseLocateInput` 的四种意图；`target` 是 `display()` 可直接消费的位置串（`offset:N` / CFI / `page:N` / 章节 href），仅作展示与排查用，未命中候选时不写入。
+- 删除书籍时 `db_ops::delete_book_record_tx` 在删 `books` 前显式删除本表记录（外键关闭，不依赖级联）。
+- 不建 FTS5；P2 跨书定位同样不入库，逐本抽取正文后做最多 6 本的内存 LRU 缓存并本地匹配；文本定位的全文索引只做内存缓存与文件缓存（`app_data_dir/textcache/`），不入库。
+
 ### 2.8 设置
 
 非敏感配置使用 `@tauri-apps/plugin-store` 的 `settings.json`：
@@ -257,7 +281,8 @@ interface LocatorBase {
 
 - 备份：`VACUUM INTO` 到 staging，再复制 `readflow.db`、`settings.json`、`covers/`，写 `manifest.json`（formatVersion/appVersion/createdAt/bookCount/annotationCount/sizeBytes/coversIncluded/settingsIncluded/booksIncluded:false）。
 - 恢复：校验 manifest 与 SQLite 头 → 复制为 `readflow.restore.db` + `restore-covers/` + `restore-settings.json`，写 `restore-pending.json`；应用下次启动、SQLite 打开前，先复制当前库到 `safety/readflow-before-restore-<timestamp>.db`（含 WAL/SHM）与设置安全副本，再替换 DB、封面与设置。失败保留当前库并写 `restore-result.json`。
-- 不备份原始书籍文件（用户自有文件不复制）；备份包不含 API Key。恢复后书籍路径仍指向原位置。
+- 不备份书籍文件：原文件与 `books/` 副本都不进备份包（备份只保证阅读数据与封面）。恢复后 `storage_path` 指向缺失副本时，启动检查会回退 `file_path`。备份包不含 API Key。
+- 文本定位缓存 `app_data_dir/textcache/`（PDF 页文本 + item 坐标、EPUB 分章纯文本）也不纳入备份，缺失或损坏时下次定位自动重建。
 - 备份不包含 schema 版本字段之外的完整性校验和；当前通过 SQLite 文件头与 manifest 校验，未做 `PRAGMA integrity_check`。
 
 ## 6. 数据完整性检查（启动时轻量执行）
@@ -277,6 +302,7 @@ interface LocatorBase {
 
 - 0.9.0 与 0.9.1 均未新增表、字段或索引，不需要迁移；`notes` 仍为 0.8.0 结构。0.9.1 只改打包配置（WebView2 内置引导）与 CSP，不触碰数据层。
 - 0.9.2 与 0.9.3 同样不触碰数据库：AI 服务商、模型与思考模式只存在 `settings.json` 的 `aiSettings`（新增可选 `provider` / `thinkingMode` 字段），API Key 只在 Windows 凭据管理器；无迁移、无新表。
+- 0.9.5（未发布）新增迁移 v4 `locate_history`（见 2.7.1）；`db_ops::tests` 在内存库中同步执行 `LOCATE_HISTORY_SCHEMA` 并断言删书会清空该表。其余 0.9.x 改动（books 副本 `storage_path` 为 v3）不变更本表结构。
 - 备份格式仍为 `formatVersion=1`；阶段 6 E2E 以 17 本书（5 基线 + 12 临时样本）创建并校验备份，确认 `bookCount` 与 `readflow.db` 一致。
 - 所有临时样本、标注与笔记在验收后清理；生产检查会删除测试 Key 并恢复默认 AI 配置。
 - 数据库损坏恢复仍沿用 `safety/readflow-before-restore-*.db` 安全副本；阶段 3 的恢复流程在 0.9.0 全量回归中重新执行并通过，0.9.1 生产回归 26/26 覆盖备份入口。

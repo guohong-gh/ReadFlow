@@ -7,6 +7,8 @@ export interface Book {
   author: string | null;
   format: BookFormat;
   filePath: string;
+  /** 导入时复制到 books 目录的本地副本；为空表示仍按原文件读取 */
+  storagePath: string | null;
   fileSize: number;
   fileMtime: number;
   contentHash: string | null;

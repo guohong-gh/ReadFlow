@@ -26,6 +26,8 @@ const router = useRouter();
 
 const book = computed(() => library.books.find((item) => item.id === ui.detailBookId) ?? null);
 const cover = useCover(book);
+/** 阅读与“打开文件夹”都指向实际使用的文件：有副本用副本。 */
+const activePath = computed(() => book.value?.storagePath || book.value?.filePath || '');
 
 const statusOptions: Array<{ value: BookStatus; label: string }> = [
   { value: 'unread', label: '未读' },
@@ -71,19 +73,19 @@ async function toggleFavorite() {
 }
 
 async function copyPath() {
-  if (!book.value) return;
+  if (!activePath.value) return;
   try {
-    await navigator.clipboard.writeText(book.value.filePath);
-    ui.toast('文件路径已复制', 'success');
+    await navigator.clipboard.writeText(activePath.value);
+    ui.toast(book.value?.storagePath ? '副本路径已复制' : '文件路径已复制', 'success');
   } catch {
     ui.toast('复制失败，请手动选择路径', 'error');
   }
 }
 
 async function reveal() {
-  if (!book.value) return;
+  if (!activePath.value) return;
   try {
-    await revealItemInDir(book.value.filePath);
+    await revealItemInDir(activePath.value);
   } catch {
     ui.toast('无法打开所在文件夹', 'error');
   }
@@ -176,8 +178,14 @@ function startReading() {
             <section class="detail-section">
               <h3>文件信息</h3>
               <div class="field-row path-field-row">
-                <span class="field-label">文件路径</span>
+                <span class="field-label">源文件</span>
                 <span class="field-value path-value">{{ book.filePath }}</span>
+              </div>
+              <div class="field-row path-field-row">
+                <span class="field-label">本地副本</span>
+                <span class="field-value path-value">
+                  {{ book.storagePath || '未创建（直接读取源文件）' }}
+                </span>
               </div>
               <div class="field-actions">
                 <button class="btn btn-ghost small" type="button" @click="copyPath">

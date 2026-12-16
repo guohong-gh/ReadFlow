@@ -6,6 +6,10 @@ mod db_ops;
 mod error;
 mod logging;
 mod secrets;
+mod storage;
+mod text_export;
+mod textcache;
+mod update;
 
 use tauri::Manager;
 use tauri_plugin_sql::{Migration, MigrationKind};
@@ -42,6 +46,18 @@ pub fn run() {
                             sql: "DROP TABLE IF EXISTS reading_sessions;",
                             kind: MigrationKind::Up,
                         },
+                        Migration {
+                            version: 3,
+                            description: "add books storage path for local copies",
+                            sql: "ALTER TABLE books ADD COLUMN storage_path TEXT;",
+                            kind: MigrationKind::Up,
+                        },
+                        Migration {
+                            version: 4,
+                            description: "add locate history table",
+                            sql: db::LOCATE_HISTORY_SCHEMA,
+                            kind: MigrationKind::Up,
+                        },
                     ],
                 )
                 .build(),
@@ -55,6 +71,16 @@ pub fn run() {
             books::cover_save,
             books::cover_read,
             books::cover_delete,
+            textcache::textcache_read,
+            textcache::textcache_write,
+            textcache::textcache_delete,
+            text_export::text_export_write,
+            update::update_check,
+            update::update_download,
+            update::update_open_installer,
+            storage::book_copy,
+            storage::book_copy_delete,
+            storage::book_dir_info,
             db_ops::delete_book_record,
             backup::backup_stage_path,
             backup::backup_finalize,

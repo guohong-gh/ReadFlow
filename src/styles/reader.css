@@ -745,3 +745,335 @@
   color: var(--reader-fg);
 }
 
+/* ---------- 文本定位面板 ---------- */
+.reader-locate-panel {
+  width: min(360px, 88vw);
+}
+
+.reader-locate-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 16px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--reader-fg) 9%, transparent);
+}
+
+.reader-locate-input {
+  width: 100%;
+  min-height: 66px;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--reader-fg) 14%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--reader-fg) 3%, transparent);
+  color: var(--reader-fg);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+}
+
+.reader-locate-input:focus {
+  border-color: color-mix(in srgb, var(--reader-accent) 55%, transparent);
+}
+
+.reader-locate-scope {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+}
+
+.reader-locate-scope .reader-choice {
+  padding: 6px 0;
+}
+
+/* AI 辅助开关与提示（默认关闭，显式勾选才把大意描述发给 AI 生成关键词） */
+.reader-locate-ai {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--reader-fg);
+  font-size: 11.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  user-select: none;
+}
+
+.reader-locate-ai input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--reader-accent);
+  cursor: pointer;
+}
+
+.reader-locate-ai input:disabled {
+  cursor: default;
+}
+
+.reader-locate-form .reader-locate-hint {
+  margin: 0;
+}
+
+.reader-locate-hint.is-ai {
+  color: color-mix(in srgb, var(--reader-accent) 82%, var(--reader-fg));
+}
+
+.reader-locate-form-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.reader-locate-submit {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 8px 0;
+  border-radius: 8px;
+  background: var(--reader-accent);
+  color: var(--reader-bg);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.reader-locate-submit:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.reader-locate-cancel {
+  flex: 0 0 auto;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--reader-fg) 14%, transparent);
+  border-radius: 8px;
+  color: var(--reader-fg);
+  font-size: 12px;
+}
+
+.reader-locate-cancel:hover {
+  background: color-mix(in srgb, var(--reader-fg) 6%, transparent);
+}
+
+.reader-locate-tip {
+  margin: 0;
+  color: var(--reader-muted);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.reader-locate-results {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 8px 16px;
+}
+
+.reader-locate-item {
+  display: block;
+  width: 100%;
+  padding: 8px 9px;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.reader-locate-item:hover,
+.reader-locate-item.active {
+  background: color-mix(in srgb, var(--reader-fg) 6%, transparent);
+}
+
+.reader-locate-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--reader-muted);
+}
+
+.reader-locate-book {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 46%;
+  overflow: hidden;
+  color: var(--reader-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-locate-chapter {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--reader-fg);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-locate-item.is-near .reader-locate-chapter {
+  font-weight: 500;
+}
+
+.reader-locate-percent {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.reader-locate-tag {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--reader-fg) 8%, transparent);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.reader-locate-tag.exact {
+  background: color-mix(in srgb, var(--reader-accent) 18%, transparent);
+  color: var(--reader-accent);
+}
+
+.reader-locate-excerpt {
+  margin: 4px 0 0;
+  color: var(--reader-fg);
+  font-size: 12px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.reader-locate-excerpt mark {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--reader-accent) 26%, transparent);
+  color: inherit;
+}
+
+.reader-locate-hint {
+  margin: 6px 8px;
+  color: var(--reader-muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.reader-locate-hint.is-error {
+  color: color-mix(in srgb, #c96257 88%, var(--reader-fg));
+}
+
+/* 剪贴板自动填入提示 */
+.reader-locate-hint.is-clipboard {
+  margin: 0 0 6px;
+  color: var(--reader-accent);
+}
+
+/* 首次建索引/跨书检索的进度条（PDF 页 / EPUB 章 / 逐本计数） */
+.reader-locate-progress {
+  margin-top: 8px;
+}
+
+.reader-locate-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--reader-fg) 10%, transparent);
+  overflow: hidden;
+}
+
+.reader-locate-progress-bar {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--reader-accent);
+  transition: width 0.12s linear;
+}
+
+.reader-locate-progress-text {
+  display: block;
+  margin-top: 5px;
+  color: var(--reader-muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.reader-locate-progress-detail {
+  display: block;
+  margin-top: 2px;
+  color: var(--reader-muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+/* 定位结果导出/复制 */
+.reader-locate-result-actions {
+  display: flex;
+  gap: 6px;
+  margin: 4px 8px 10px;
+}
+
+.reader-locate-action {
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--reader-fg) 14%, transparent);
+  border-radius: 6px;
+  color: var(--reader-fg);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.reader-locate-action:hover {
+  background: color-mix(in srgb, var(--reader-fg) 6%, transparent);
+}
+
+.reader-locate-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* 定位历史：按书保留最近 5 条 */
+.reader-locate-history {
+  margin: 0 0 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--reader-fg) 8%, transparent);
+}
+
+.reader-locate-history-title {
+  margin: 4px 8px 4px;
+  color: var(--reader-muted);
+  font-size: 10.5px;
+}
+
+.reader-locate-history-item {
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  color: var(--reader-fg);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reader-locate-history-item:hover {
+  background: color-mix(in srgb, var(--reader-fg) 6%, transparent);
+}
+
+/* 命中处闪烁 3 次（约 1.2s）：文本与 Markdown 引擎注入的临时 mark */
+.reader-locate-flash {
+  border-radius: 2px;
+  background: transparent;
+  color: inherit;
+  animation: reader-locate-flash 0.4s ease-in-out 3;
+}
+
+@keyframes reader-locate-flash {
+  0%,
+  100% {
+    background: transparent;
+  }
+
+  50% {
+    background: color-mix(in srgb, var(--reader-accent) 34%, transparent);
+  }
+}
+

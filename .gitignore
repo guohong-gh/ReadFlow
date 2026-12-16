@@ -13,6 +13,8 @@ backups/
 spikes/
 release/
 artifacts/
+# dev 模式下的书籍副本（安装目录 books/）
+books/
 
 # secrets
 .env
