@@ -12,6 +12,7 @@ import {
 } from '@/database/repositories/books';
 import type { Book, BookStatus, Category, FileStat, InspectResult } from '@/types';
 import { createBookCopy, deleteBookCopy } from '@/services/bookStorage';
+import { deleteQaCorpusCache } from '@/services/qa/qaCorpus';
 import { readPathOf } from '@/utils/bookPath';
 import { mapLimit } from '@/utils/async';
 
@@ -106,6 +107,11 @@ export async function removeBookRecord(id: string): Promise<void> {
   const book = await getBook(id);
   if (!book) throw { code: 'BOOK_NOT_FOUND', message: '书籍记录不存在' };
   await deleteBookRecord(id, book.title);
+  try {
+    await deleteQaCorpusCache(book);
+  } catch {
+    /* 缓存清理失败不影响记录删除 */
+  }
   if (book.coverPath) {
     try {
       await invoke('cover_delete', { path: book.coverPath });

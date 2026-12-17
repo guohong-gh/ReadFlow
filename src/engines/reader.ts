@@ -25,6 +25,8 @@ export interface LocateHit {
   excerptSpan?: { start: number; end: number };
   /** PDF 命中页码（1 基） */
   page?: number | null;
+  /** EPUB 命中章节 href，供引用跳转优先按锚点选中 */
+  href?: string | null;
   /** 无命中时的相近段落，面板据此提示「可能出自第 X 章」 */
   nearMiss?: boolean;
 }

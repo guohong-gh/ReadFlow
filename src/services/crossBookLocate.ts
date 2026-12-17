@@ -9,12 +9,8 @@
 import type { Book, BookFormat } from '@/types';
 import type { LocateMatch } from '@/services/textLocate';
 import { createTextIndex, excerptAround, rawSpan, searchIndex } from '@/services/textLocate';
-import { readBookBytes, readBookText } from '@/services/bookFiles';
-import { readPathOf } from '@/utils/bookPath';
+import { extractBookPlainDoc } from '@/services/bookPlainDoc';
 import { errorCode, errorMessage } from '@/utils/error';
-import { textCacheKey } from '@/services/textCache';
-import { extractEpubBookText } from '@/engines/epub';
-import { extractPdfBookText } from '@/engines/pdf';
 
 /** 与 Rust 侧 books.rs 的上限保持一致。 */
 const MAX_TEXT_BYTES = 32 * 1024 * 1024;
@@ -118,58 +114,25 @@ export function crossBookLimitReason(book: Book): string | null {
   return '暂不支持该格式';
 }
 
-function buildSegments(
-  parts: Array<{ text: string; title: string | null }>,
-): BookPlainText {
-  const textParts: string[] = [];
-  const segments: TextSegment[] = [];
-  let offset = 0;
-  for (const part of parts) {
-    if (!part.text.trim()) continue;
-    segments.push({ start: offset, end: offset + part.text.length, title: part.title });
-    textParts.push(part.text, '\n');
-    offset += part.text.length + 1;
-  }
-  return { text: textParts.join(''), segments };
-}
-
 async function extractPlainText(
   book: Book,
   onPageProgress?: (done: number, total: number) => void,
   onDetail?: (label: string) => void,
   signal?: { aborted: boolean },
 ): Promise<BookPlainText> {
-  const path = readPathOf(book);
-  if (book.format === 'txt' || book.format === 'markdown') {
-    const { text } = await readBookText(path);
-    return buildSegments([{ text, title: null }]);
-  }
-  const cacheKey = textCacheKey(book.format, book.id, book.contentHash);
-  if (book.format === 'epub') {
-    const data = await readBookBytes(path);
-    const sections = await extractEpubBookText(data, {
-      cacheKey,
-      signal,
-      onProgress: (done, total) => {
-        onDetail?.(`正在读取《${book.title}》 ${done} / ${total} 章`);
-        onPageProgress?.(done, total);
-      },
-    });
-    return buildSegments(sections.map((section) => ({ text: section.text, title: section.title })));
-  }
-  if (book.format === 'pdf') {
-    const data = await readBookBytes(path);
-    const pages = await extractPdfBookText(data, {
-      cacheKey,
-      signal,
-      onProgress: (done, total) => {
-        onDetail?.(`正在读取《${book.title}》 ${done} / ${total} 页`);
-        onPageProgress?.(done, total);
-      },
-    });
-    return buildSegments(pages.map((page) => ({ text: page.text, title: `第 ${page.page} 页` })));
-  }
-  return { text: '', segments: [] };
+  const doc = await extractBookPlainDoc(book, {
+    onProgress: onPageProgress,
+    onDetail,
+    signal,
+  });
+  return {
+    text: doc.text,
+    segments: doc.segments.map((segment) => ({
+      start: segment.rawStart,
+      end: segment.rawEnd,
+      title: segment.title,
+    })),
+  };
 }
 
 function toCrossHit(

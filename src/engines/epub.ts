@@ -571,11 +571,16 @@ class EpubReader implements ReaderEngine {
       entry.normEnd = normIndexOf(index.norm, entry.rawEnd);
     }
     // 有新建的章文本就落盘，下次打开直接读纯文本，不再逐章解析 XHTML。
+    // 一并写入章节标题（titles: true），供问答分块/引用直接使用；旧的 v1 缓存无此字段，读取方会补读目录。
     if (this.cacheKey && fresh.size && !this.destroyed) {
       const payload = sections
-        .map((section) => ({ href: section.href, text: this.cachedSectionTexts.get(section.href) ?? fresh.get(section.href) ?? '' }))
+        .map((section) => ({
+          href: section.href,
+          title: this.chapterFor(section.href)?.label ?? null,
+          text: this.cachedSectionTexts.get(section.href) ?? fresh.get(section.href) ?? '',
+        }))
         .filter((item) => item.text);
-      void writeTextCache(this.cacheKey, JSON.stringify({ v: 1, sections: payload }));
+      void writeTextCache(this.cacheKey, JSON.stringify({ v: 1, titles: true, sections: payload }));
     }
     return { index, entries };
   }
@@ -682,6 +687,7 @@ class EpubReader implements ReaderEngine {
       score: match.score,
       exact: match.exact,
       span: { start: localStart, end: localEnd },
+      href: entry.href,
     };
   }
 
@@ -1036,8 +1042,9 @@ export interface ExtractedEpubSection {
 }
 
 /**
- * 跨书定位用：不挂渲染容器，直接读原始 XHTML 抽取整本 EPUB 各章纯文本。
+ * 跨书定位 / 问答检索用：不挂渲染容器，直接读原始 XHTML 抽取整本 EPUB 各章纯文本。
  * 优先复用 textcache（与阅读页同一缓存键与格式），未命中时逐章解析并回写缓存。
+ * 缓存写入时带章节标题与 `titles: true`；旧缓存只有 href/text，命中时仍读一次目录补回标题并回写。
  */
 export async function extractEpubBookText(
   data: ArrayBuffer,
@@ -1049,21 +1056,33 @@ export async function extractEpubBookText(
   } = {},
 ): Promise<ExtractedEpubSection[]> {
   const cacheKey = options.cacheKey ?? null;
+  let cachedTexts: Map<string, string> | null = null;
   if (cacheKey) {
     const raw = await readTextCache(cacheKey);
     if (raw) {
       try {
-        const stored = JSON.parse(raw) as { v?: unknown; sections?: unknown };
+        const stored = JSON.parse(raw) as { v?: unknown; titles?: unknown; sections?: unknown };
         if (stored?.v === 1 && Array.isArray(stored.sections)) {
           const sections: ExtractedEpubSection[] = [];
-          for (const entry of stored.sections as Array<{ href?: unknown; text?: unknown }>) {
-            if (typeof entry?.href === 'string' && typeof entry.text === 'string') {
-              sections.push({ href: entry.href, title: null, text: entry.text });
+          let titlesComplete = stored.titles === true;
+          for (const entry of stored.sections as Array<{ href?: unknown; text?: unknown; title?: unknown }>) {
+            if (typeof entry?.href === 'string' && typeof entry?.text === 'string') {
+              const hasTitle = typeof entry?.title === 'string' || entry?.title === null;
+              if (!hasTitle) titlesComplete = false;
+              sections.push({
+                href: entry.href,
+                title: typeof entry?.title === 'string' ? entry.title : null,
+                text: entry.text,
+              });
             }
           }
-          if (sections.length) {
+          if (sections.length && titlesComplete) {
             options.onProgress?.(sections.length, sections.length);
             return sections;
+          }
+          if (sections.length) {
+            // 旧缓存没有章节标题：正文直接复用缓存（免逐章解析 XHTML），只补读目录映射并回写。
+            cachedTexts = new Map(sections.map((section) => [section.href, section.text]));
           }
         }
       } catch {
@@ -1100,15 +1119,20 @@ export async function extractEpubBookText(
       }
       const title = titleByHref.get(cleanHref(section.href)) ?? null;
       let text = '';
-      try {
-        const loaded = await book.load(section.href);
-        const doc =
-          typeof loaded === 'string'
-            ? new DOMParser().parseFromString(loaded, 'application/xhtml+xml')
-            : (loaded as unknown as Document);
-        text = extractDocumentText(doc).text;
-      } catch {
-        text = '';
+      const cached = cachedTexts?.get(section.href);
+      if (typeof cached === 'string') {
+        text = cached;
+      } else {
+        try {
+          const loaded = await book.load(section.href);
+          const doc =
+            typeof loaded === 'string'
+              ? new DOMParser().parseFromString(loaded, 'application/xhtml+xml')
+              : (loaded as unknown as Document);
+          text = extractDocumentText(doc).text;
+        } catch {
+          text = '';
+        }
       }
       out.push({ href: section.href, title, text });
       done += 1;
@@ -1118,8 +1142,10 @@ export async function extractEpubBookText(
       throw { code: 'LOCATE_ABORTED', message: '已取消检索' };
     }
     if (cacheKey) {
-      const sections = out.filter((item) => item.text).map((item) => ({ href: item.href, text: item.text }));
-      if (sections.length) await writeTextCache(cacheKey, JSON.stringify({ v: 1, sections }));
+      const sections = out
+        .filter((item) => item.text)
+        .map((item) => ({ href: item.href, title: item.title, text: item.text }));
+      if (sections.length) await writeTextCache(cacheKey, JSON.stringify({ v: 1, titles: true, sections }));
     }
     return out;
   } finally {

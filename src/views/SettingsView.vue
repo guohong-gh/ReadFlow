@@ -94,6 +94,7 @@ const updateProgressPercent = computed(() => {
 
 const aiConfig = ref<AiSettings>({ ...DEFAULT_AI_SETTINGS });
 const aiProvider = ref<AiProviderKind>('deepseek');
+const aiSavedFullBookQa = ref(false);
 const aiKeyStatus = ref<'unknown' | 'set' | 'missing'>('unknown');
 const aiKeyHint = ref<string | null>(null);
 const aiKeyInput = ref('');
@@ -279,6 +280,7 @@ onMounted(async () => {
   }
   try {
     aiConfig.value = await loadAiSettings();
+    aiSavedFullBookQa.value = aiConfig.value.fullBookQa === true;
     aiProvider.value = aiConfig.value.provider ?? inferProviderKind(aiConfig.value.baseUrl);
     aiKeyStatus.value = (await hasAiKey()) ? 'set' : 'missing';
     aiKeyHint.value = aiKeyStatus.value === 'set' ? await getAiKeyHint() : null;
@@ -359,6 +361,10 @@ function validateAiConfig(): string | null {
   if (aiConfig.value.contextBudget < 800 || aiConfig.value.contextBudget > 8000) {
     return '上下文预算需要在 800–8000 之间';
   }
+  const evidenceBudget = Number(aiConfig.value.evidenceBudget);
+  if (!Number.isFinite(evidenceBudget) || evidenceBudget < 1000 || evidenceBudget > 16000) {
+    return '证据预算需要在 1000–16000 之间';
+  }
   return null;
 }
 
@@ -389,11 +395,21 @@ async function saveAiConfig() {
     ui.toast(error, 'error');
     return;
   }
+  if (aiConfig.value.fullBookQa && !aiSavedFullBookQa.value) {
+    const ok = await ui.askConfirm({
+      title: '开启全书问答',
+      message:
+        '开启后，直接提问会在本机检索整本书，并把命中的原文片段发送给所配置的 AI 服务作为回答依据；需要扩大检索时，还会额外发送你的问题、已命中章节标题与未覆盖词（不含正文段落）。关闭时保持原有行为：只发送选中文字与章节上下文。',
+      confirmText: '开启',
+    });
+    if (!ok) return;
+  }
   aiSaveBusy.value = true;
   try {
     const pendingKey = aiKeyInput.value.trim();
     const saved = await saveAiSettings({ ...aiConfig.value, provider: aiProvider.value });
     aiConfig.value = saved;
+    aiSavedFullBookQa.value = saved.fullBookQa === true;
     if (pendingKey) {
       await setAiKey(pendingKey);
       aiKeyInput.value = '';
@@ -540,7 +556,9 @@ async function revealCopyDir() {
     <section class="settings-section ai-settings">
       <div class="settings-head">
         <h2>阅读助手</h2>
-        <p>连接 OpenAI 兼容服务。只有主动提问时，才会把选中文字与章节信息发送给服务商。</p>
+        <p>
+          连接 OpenAI 兼容服务。只有主动提问时才会发送内容：解释/翻译/总结发送选中文字与章节上下文；开启「全书问答」后，提问会发送问题与检索命中的原文片段，需要扩大检索时还会额外发送已命中章节标题与未覆盖词（不含正文）。
+        </p>
       </div>
 
       <div class="ai-config-form">
@@ -611,7 +629,28 @@ async function revealCopyDir() {
             />
             <small>单次回答的最长长度。</small>
           </label>
+          <label class="ai-field">
+            <span>证据预算（tokens）</span>
+            <input
+              v-model.number="aiConfig.evidenceBudget"
+              class="settings-input"
+              type="number"
+              min="1000"
+              max="16000"
+              step="500"
+            />
+            <small>全书问答时，最多把多少检索证据发给模型。</small>
+          </label>
         </div>
+        <label class="ai-toggle">
+          <input v-model="aiConfig.fullBookQa" type="checkbox" />
+          <span>
+            <strong>全书问答（检索整本书作为依据）</strong>
+            <small>
+              默认关闭。开启后，直接提问会在本机检索整本书，回答用 [n] 标注原文引用并可点击跳回原位置；需要扩大检索时，问题、已命中章节标题与未覆盖词会额外发送给 AI 服务。
+            </small>
+          </span>
+        </label>
         <details class="ai-advanced">
           <summary>高级：思考模式与温度</summary>
           <label class="ai-field">

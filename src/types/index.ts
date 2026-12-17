@@ -219,6 +219,10 @@ export type AiProviderKind = 'deepseek' | 'custom';
 
 export interface AiSettings extends AiProviderConfig {
   contextBudget: number;
+  /** 章节上下文/证据片段预算（tokens）；开启全书问答时作为证据预算，默认 4000。 */
+  evidenceBudget?: number;
+  /** 全书问答开关：默认关闭；关闭时保持原有“选中文字 + 章节上下文”行为。 */
+  fullBookQa?: boolean;
   /** 服务商类型；缺省时按 baseUrl 推断，兼容 0.9.1 之前的配置。 */
   provider?: AiProviderKind;
   /** 结果偏好：auto 保留服务商默认，disabled 主动关闭思考。 */
@@ -243,6 +247,31 @@ export interface AiMessage {
   createdAt: string;
 }
 
+export interface AiCitation {
+  ref: number;
+  chunkId?: string;
+  chapterTitle: string | null;
+  page: number | null;
+  href: string | null;
+  quote: string;
+  rawStart?: number;
+  rawEnd?: number;
+  source?: string;
+}
+
+export interface AiRetrievalSummary {
+  mode: 'full-book';
+  rounds: Array<{
+    round: number;
+    scope: 'chapter' | 'book' | 'rewrite';
+    hitCount: number;
+    sufficient: boolean;
+    coverage: number;
+  }>;
+  llmCalls: number;
+  status: 'answered' | 'not_found' | 'cancelled';
+}
+
 export interface AiContextSummary {
   bookTitle: string;
   author: string | null;
@@ -252,6 +281,10 @@ export interface AiContextSummary {
   mode: AiChatMode;
   /** 本轮提问对应的原文位置；无选区时为 null。用于把 AI 回答存为可跳回的笔记。 */
   locator?: Locator | null;
+  /** 全书问答引用（最多 6 条，quote ≤120 字）；旧消息没有该字段。 */
+  citations?: AiCitation[];
+  /** 全书问答检索摘要；旧消息没有该字段。 */
+  retrieval?: AiRetrievalSummary;
   status?: 'ok' | 'cancelled' | 'error';
   finishReason?: string;
   usage?: {

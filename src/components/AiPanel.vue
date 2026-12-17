@@ -17,6 +17,8 @@ import MarkdownLite from '@/components/MarkdownLite.vue';
 import type {
   AiAskRequest,
   AiChatMode,
+  AiCitation,
+  AiContextSummary,
   AiConversation,
   AiErrorShape,
   AiMessage,
@@ -28,6 +30,7 @@ import type {
 import {
   AI_MODE_LABEL,
   buildAiContext,
+  hashText,
   parseContext,
   serializeContext,
 } from '@/services/aiContext';
@@ -38,6 +41,12 @@ import {
   startAiChat,
   type AiChatStream,
 } from '@/services/aiService';
+import {
+  runFullBookQa,
+  type FullBookQaHandle,
+} from '@/services/qa/qaRuntime';
+import type { QaStageEvent } from '@/services/qa/qaOrchestrator';
+import type { ChapterAnchor } from '@/services/qa/retriever';
 import {
   appendMessage,
   createConversation,
@@ -52,11 +61,12 @@ const props = defineProps<{
   book: Book;
   selection: ReaderSelection | null;
   chapterTitle: string | null;
+  anchor?: ChapterAnchor | null;
   request: AiAskRequest | null;
   open: boolean;
 }>();
 
-const emit = defineEmits<{ close: []; saveNote: [seed: NoteSeed] }>();
+const emit = defineEmits<{ close: []; saveNote: [seed: NoteSeed]; jumpCitation: [citation: AiCitation] }>();
 
 const ui = useUiStore();
 const settings = ref<AiSettings | null>(null);
@@ -77,7 +87,9 @@ const ready = ref(false);
 const handledRequest = ref(0);
 const inputEl = ref<HTMLTextAreaElement | null>(null);
 const listEl = ref<HTMLElement | null>(null);
+const qaStage = ref('');
 let currentStream: AiChatStream | null = null;
+let currentQa: FullBookQaHandle | null = null;
 let scrollFrame = 0;
 let lastRun: {
   mode: AiChatMode;
@@ -138,6 +150,37 @@ function messageStatus(message: AiMessage): string | null {
   return null;
 }
 
+function messageCitations(message: AiMessage): AiCitation[] {
+  const summary = parseContext(message.contextJson);
+  return Array.isArray(summary?.citations) ? summary.citations : [];
+}
+
+function citationLabel(citation: AiCitation): string {
+  const title = citation.chapterTitle?.trim() || '';
+  const pageLabel = typeof citation.page === 'number' ? `第 ${citation.page} 页` : '';
+  if (title && pageLabel && title !== pageLabel) return `${title} · ${pageLabel}`;
+  if (title) return title;
+  if (pageLabel) return pageLabel;
+  return '原文';
+}
+
+function buildQaUserSummary(inputRun: {
+  question: string;
+  selection: ReaderSelection | null;
+  chapterTitle: string | null;
+}): AiContextSummary {
+  const quote = (inputRun.selection?.text ?? '').replace(/\s+/g, ' ').trim();
+  return {
+    bookTitle: props.book.title,
+    author: props.book.author,
+    chapterTitle: inputRun.chapterTitle ?? props.chapterTitle ?? null,
+    quote: quote.slice(0, 40),
+    quoteHash: hashText(inputRun.selection?.text ?? inputRun.question),
+    mode: 'ask',
+    locator: inputRun.selection?.locator ?? null,
+  };
+}
+
 function saveMessageAsNote(message: AiMessage) {
   const index = messages.value.findIndex((item) => item.id === message.id);
   const previous = index > 0 ? messages.value[index - 1] : null;
@@ -150,6 +193,13 @@ function saveMessageAsNote(message: AiMessage) {
   if (quote) parts.push(`> 「${quote}」`);
   if (question) parts.push(`**问题**\n${question}`);
   parts.push(`**回答**\n${message.content}`);
+  const citations = Array.isArray(summary?.citations) ? summary.citations : [];
+  if (citations.length) {
+    const lines = citations.map(
+      (citation) => `- [${citation.ref}] ${citationLabel(citation)}：「${citation.quote}」`,
+    );
+    parts.push(`**引用原文**\n${lines.join('\n')}`);
+  }
   emit('saveNote', {
     bookId: props.book.id,
     bookTitle: props.book.title,
@@ -290,15 +340,20 @@ async function executeRun(inputRun: {
   }
   error.value = null;
   errorDraft.value = '';
-  const context = buildAiContext({
-    book: props.book,
-    selection: inputRun.selection,
-    chapterTitle: inputRun.chapterTitle,
-    mode: inputRun.mode,
-    question: inputRun.question,
-    history: inputRun.history,
-    settings: settings.value,
-  });
+  const activeSettings = settings.value;
+  const useFullBookQa = inputRun.mode === 'ask' && activeSettings.fullBookQa === true;
+  const context = useFullBookQa
+    ? null
+    : buildAiContext({
+        book: props.book,
+        selection: inputRun.selection,
+        chapterTitle: inputRun.chapterTitle,
+        mode: inputRun.mode,
+        question: inputRun.question,
+        history: inputRun.history,
+        settings: activeSettings,
+      });
+  const userSummary = context ? context.contextSummary : buildQaUserSummary(inputRun);
   let activeConversation: AiConversation;
   try {
     activeConversation = await ensureConversation(inputRun.mode, inputRun.question);
@@ -316,7 +371,7 @@ async function executeRun(inputRun: {
         conversationId: activeConversation.id,
         role: 'user',
         content: display,
-        contextJson: serializeContext(context.contextSummary),
+        contextJson: serializeContext(userSummary),
       });
       messages.value.push(userMessage);
       input.value = '';
@@ -338,12 +393,98 @@ async function executeRun(inputRun: {
   streaming.value = true;
   stopping.value = false;
   draft.value = '';
+  qaStage.value = '';
   await nextTick();
   scrollToBottom();
+
+  if (useFullBookQa) {
+    const handle = runFullBookQa({
+      book: props.book,
+      settings: activeSettings,
+      question: inputRun.question,
+      history: inputRun.history.map((message) => ({ role: message.role, content: message.content })),
+      chapterTitle: inputRun.chapterTitle,
+      anchor: props.anchor ?? null,
+      selection: inputRun.selection,
+      onStage: (stage: QaStageEvent) => {
+        if (stage.type === 'retrieving') {
+          qaStage.value =
+            stage.scope === 'chapter'
+              ? '正在本章检索…'
+              : stage.scope === 'book'
+                ? '正在全书检索…'
+                : '正在扩大检索…';
+        } else if (stage.type === 'rewriting') {
+          qaStage.value = '正在改写查询并扩大检索…';
+        } else if (stage.type === 'prompting') {
+          qaStage.value = '正在整理证据…';
+        } else {
+          qaStage.value = '';
+        }
+      },
+      onCorpusProgress: (done, total) => {
+        qaStage.value = total > 0 ? `正在建立全书索引 ${done}/${total}` : '正在建立全书索引…';
+      },
+      onCorpusDetail: (label) => {
+        qaStage.value = label;
+      },
+      onDelta: (delta) => {
+        qaStage.value = '';
+        draft.value += delta;
+        scrollToBottom();
+      },
+    });
+    currentQa = handle;
+    try {
+      const result = await handle.promise;
+      const cancelled = result.status === 'cancelled';
+      const content = cancelled
+        ? draft.value.trim() || '（已停止）'
+        : result.answer || draft.value.trim() || '（没有返回内容）';
+      const summary: AiContextSummary = {
+        ...userSummary,
+        citations: result.citations,
+        retrieval: {
+          mode: 'full-book',
+          rounds: result.rounds.map((round) => ({
+            round: round.round,
+            scope: round.scope,
+            hitCount: round.hitCount,
+            sufficient: round.sufficient,
+            coverage: round.coverage,
+          })),
+          llmCalls: result.llmCalls,
+          status: result.status,
+        },
+        status: cancelled ? 'cancelled' : 'ok',
+        finishReason: cancelled ? 'cancelled' : 'stop',
+      };
+      const assistantMessage = await appendMessage({
+        conversationId: activeConversation.id,
+        role: 'assistant',
+        content,
+        contextJson: serializeContext(summary),
+      });
+      messages.value.push(assistantMessage);
+      draft.value = '';
+      scrollToBottom();
+    } catch (err) {
+      error.value = aiErrorShape(err);
+      errorDraft.value = draft.value;
+    } finally {
+      busy.value = false;
+      streaming.value = false;
+      stopping.value = false;
+      qaStage.value = '';
+      currentQa = null;
+    }
+    return;
+  }
+
   try {
     const stream = await startAiChat({
-      settings: settings.value,
-      messages: context.messages,
+      settings: activeSettings,
+      messages: context!.messages,
       onDelta: (delta) => {
         draft.value += delta;
         scrollToBottom();
@@ -361,7 +502,7 @@ async function executeRun(inputRun: {
     const cancelled = done.finishReason === 'cancelled';
     const content = draft.value.trim() || (cancelled ? '（已停止）' : '（没有返回内容）');
     const summary = {
-      ...context.contextSummary,
+      ...userSummary,
       status: cancelled ? ('cancelled' as const) : ('ok' as const),
       finishReason: done.finishReason,
     };
@@ -424,13 +565,28 @@ async function retry() {
 }
 
 async function stop() {
-  if (!currentStream || stopping.value) return;
+  if (stopping.value) return;
+  if (currentQa) {
+    stopping.value = true;
+    await currentQa.cancel();
+    return;
+  }
+  if (!currentStream) return;
   stopping.value = true;
   await currentStream.cancel();
 }
 
 async function prepareClose(): Promise<boolean> {
   if (!busy.value) return true;
+  if (currentQa) {
+    stopping.value = true;
+    await currentQa.cancel();
+    try {
+      await currentQa.promise;
+    } catch {
+      /* 取消失败时由错误状态收尾 */
+    }
+  }
   if (currentStream) {
     stopping.value = true;
     await currentStream.cancel();
@@ -443,6 +599,7 @@ async function prepareClose(): Promise<boolean> {
   busy.value = false;
   streaming.value = false;
   stopping.value = false;
+  qaStage.value = '';
   return true;
 }
 
@@ -485,6 +642,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (scrollFrame) cancelAnimationFrame(scrollFrame);
+  if (currentQa) void currentQa.cancel();
   if (currentStream) void currentStream.cancel();
 });
 
@@ -542,7 +700,13 @@ defineExpose({ prepareClose });
       <div v-if="!messages.length && !busy && !error" class="reader-ai-empty">
         <p v-if="quotePreview" class="reader-ai-empty-kicker">当前选中</p>
         <p v-if="quotePreview" class="reader-ai-empty-quote">「{{ quotePreview }}」</p>
-        <p v-else class="reader-ai-empty-hint">选中正文后可解释、翻译或总结，也可以直接提问。</p>
+        <p v-else class="reader-ai-empty-hint">
+          {{
+            settings?.fullBookQa
+              ? '全书问答已开启：直接提问，AI 会在整本书中检索原文并标注引用。'
+              : '选中正文后可解释、翻译或总结，也可以直接提问。'
+          }}
+        </p>
         <div class="reader-ai-quick">
           <button type="button" :disabled="!canQuickAsk" @click="runMode('explain')">解释</button>
           <button type="button" :disabled="!canQuickAsk" @click="runMode('translate')">翻译</button>
@@ -557,6 +721,19 @@ defineExpose({ prepareClose });
         </div>
         <div v-else class="reader-ai-msg assistant">
           <MarkdownLite :text="message.content" class="reader-ai-msg-body" />
+          <div v-if="messageCitations(message).length" class="reader-ai-citations">
+            <button
+              v-for="citation in messageCitations(message)"
+              :key="citation.ref"
+              class="reader-ai-citation"
+              type="button"
+              :title="citation.quote"
+              @click="emit('jumpCitation', citation)"
+            >
+              <strong>[{{ citation.ref }}]</strong>
+              <span>{{ citationLabel(citation) }}</span>
+            </button>
+          </div>
           <span v-if="messageStatus(message)" class="reader-ai-msg-status">{{ messageStatus(message) }}</span>
           <button class="reader-ai-note-btn" type="button" @click="saveMessageAsNote(message)">
             <NotebookPen :size="12" />
@@ -566,6 +743,10 @@ defineExpose({ prepareClose });
       </template>
 
       <div v-if="streaming" class="reader-ai-msg assistant is-streaming">
+        <span v-if="qaStage && !draft" class="reader-ai-stage">
+          <Loader2 :size="13" class="spinning" />
+          {{ qaStage }}
+        </span>
         <p class="reader-ai-msg-text">{{ draft }}<span v-if="!stopping" class="reader-ai-cursor"></span></p>
       </div>
 
@@ -609,6 +790,7 @@ defineExpose({ prepareClose });
       </div>
       <div class="reader-ai-composer-meta">
         <span>Enter 发送 · Shift+Enter 换行</span>
+        <span v-if="settings?.fullBookQa" class="reader-ai-mode-badge">全书问答</span>
         <span v-if="keyReady && !hasKey" class="reader-ai-key-hint">未保存 Key</span>
         <span v-else>{{ charCount }} / 1200</span>
       </div>

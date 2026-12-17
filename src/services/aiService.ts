@@ -14,6 +14,8 @@ const AI_SETTINGS_KEY = 'aiSettings';
 const PROVIDER_ID = 'default';
 const MIN_CONTEXT_BUDGET = 800;
 const MAX_CONTEXT_BUDGET = 8000;
+const MIN_EVIDENCE_BUDGET = 1000;
+const MAX_EVIDENCE_BUDGET = 16000;
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   providerId: PROVIDER_ID,
@@ -23,6 +25,8 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   temperature: 0.3,
   maxOutputTokens: providerOf('deepseek').defaultMaxOutputTokens,
   contextBudget: 2000,
+  evidenceBudget: 4000,
+  fullBookQa: false,
   thinkingMode: 'auto',
 };
 
@@ -63,6 +67,15 @@ export function normalizeAiSettings(input: Partial<AiSettings> | null | undefine
     contextBudget: Math.round(
       clampNumber(input?.contextBudget, MIN_CONTEXT_BUDGET, MAX_CONTEXT_BUDGET, DEFAULT_AI_SETTINGS.contextBudget),
     ),
+    evidenceBudget: Math.round(
+      clampNumber(
+        input?.evidenceBudget,
+        MIN_EVIDENCE_BUDGET,
+        MAX_EVIDENCE_BUDGET,
+        DEFAULT_AI_SETTINGS.evidenceBudget ?? 4000,
+      ),
+    ),
+    fullBookQa: input?.fullBookQa === true,
     thinkingMode: input?.thinkingMode === 'disabled' ? 'disabled' : 'auto',
   };
 }

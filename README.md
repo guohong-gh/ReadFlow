@@ -2,12 +2,12 @@
 
 本地优先的 Windows AI 电子书阅读器。导入时把书复制到安装目录的 `books\`，原始文件不做修改；数据存本机 SQLite；阅读与笔记离线可用，AI 能力按需接入 OpenAI 兼容接口。
 
-当前状态：**0.9.5 已发布（文本定位 P0–P3、导入副本、应用内 GitHub 软件更新）。四种格式均可阅读、标注、做笔记并接入 OpenAI 兼容 AI；文本定位支持全书/本章/书库范围、繁简映射、PDF 矩形高亮与索引缓存、定位历史、结果导出；设置页可检查并下载 `guohong-gh/ReadFlow` 最新 GitHub Release 的 Windows 安装包。干净 Windows 10/11 验证尚未执行，正式 1.0.0 需先完成该验证。**
+当前状态：**0.9.7 已发布（全书 AI 问答：本地检索、自动扩检、原文引用与引用跳转）。四种格式均可阅读、标注、做笔记并接入 OpenAI 兼容 AI；文本定位支持全书/本章/书库范围、繁简映射、PDF 矩形高亮与索引缓存、定位历史、结果导出；设置页可检查并下载 `guohong-gh/ReadFlow` 最新 GitHub Release 的 Windows 安装包。干净 Windows 10/11 验证尚未执行，正式 1.0.0 需先完成该验证。**
 
 ## 下载与安装
 
-- NSIS 安装包：[`ReadFlow_0.9.5_x64-setup.exe`](https://github.com/guohong-gh/ReadFlow/releases/download/v0.9.5/ReadFlow_0.9.5_x64-setup.exe)（7,919,947 B，内置 WebView2 Evergreen 引导程序）
-- 发布页与校验值：<https://github.com/guohong-gh/ReadFlow/releases/tag/v0.9.5>（Release 资产附带 `sha256:b5bdd9b05b3e3130d83eb5ba9e164618394bb608e2f61ebddf677b468a97ff27`）
+- NSIS 安装包：[`ReadFlow_0.9.7_x64-setup.exe`](https://github.com/guohong-gh/ReadFlow/releases/download/v0.9.7/ReadFlow_0.9.7_x64-setup.exe)（7,999,208 B，内置 WebView2 Evergreen 引导程序）
+- 发布页与校验值：<https://github.com/guohong-gh/ReadFlow/releases/tag/v0.9.7>（Release 资产附带 `sha256:e4bb53234bf38a6f0afef660b7506c94ca1f03b6bdaca828f4ce025f194fd47c`）
 - 安装版已内置 WebView2 引导：干净 Windows 10 缺失 Runtime 时会在安装阶段自动补齐。应用内「设置 → 软件更新」默认从本仓库 GitHub Releases 检查并下载后续版本。
 - 安装包未做代码签名，首次运行时 Windows SmartScreen 可能提示“未知发布者”，需用户确认。
 
@@ -22,6 +22,7 @@
 - **高亮、书签、批注**：四格式划词后选择 5 种低饱和颜色；文本用字符区间、PDF 用归一化矩形、EPUB 用 CFI Range 渲染；点击高亮可回开批注；鼠标悬停显示类型、原文与批注浮层；高亮带 3px 底部色带，文本/PDF 背景提高到 0.72，暗色单独降透明度以保持正文对比；整本书标注面板支持跳转、改色、编辑批注与删除；书签可切换并在面板中回到原位置。
 - **阅读进度**：EPUB 打开时恢复 CFI；PDF 按页码恢复；TXT/Markdown 按字符偏移恢复；滚动/翻页后 500ms 防抖写入 SQLite，5s 心跳强制落盘，`pagehide`/页面隐藏/返回书架/组件卸载时立即冲刷；最近阅读按真实打开时间排序。
 - **AI 阅读助手**：四格式划词工具条提供“提问 / 解释 / 翻译 / 总结”；右侧 380px 面板支持流式回答、停止、错误重试、引用条、多轮追问、按书籍隔离的历史会话与清空。上下文包含书名、作者、章节、选中文本、所在段落、前后文与最近历史，默认 2000 tokens、80% 有效预算，按前文→后文→段落→历史→选中文本裁剪。
+- **全书 AI 问答（0.9.7）**：设置页「阅读助手」可开启，默认关闭，首次开启会弹出隐私确认。开启后提问会在本机检索整本书并自动扩大范围（本章 → 全书 → 查询改写，最多 2 轮扩检、最多 1 次改写、每次提问最多 2 次 LLM 调用），无证据时直接声明未找到；回答按编号 `[n]` 引用召回原文（逐字片段 ≤120 字、最多 6 条证据），面板显示章节/页码芯片，点击可跳回书中位置，多处命中时由用户选择，失效时提示。证据预算可调（1000–16000 tokens，默认 4000）。隐私边界：开启后最终证据片段与问题/对话历史会发送给所配置的 AI 服务；改写扩检仅额外发送问题、已命中章节标题与未覆盖词，不含正文段落。索引缓存在 `textcache/`，删书时清理；`context_json` 仅追加可选字段，无数据库迁移与 Rust 命令改动。
 - **安全凭据**：设置页配置 OpenAI 兼容 Base URL、模型、温度、上下文预算、输出上限与连通性测试；API Key 由 Rust 写入 Windows 凭据管理器，前端只有 `secret_has/set/delete`，不读取明文；Key 不进入 `settings.json`、数据库或日志。远程 Base URL 强制 HTTPS；仅本机、回环与私网地址允许 HTTP，方便连接 Ollama 或局域网服务。
 - **阅读笔记**：笔记页支持新建、编辑、删除、搜索标题/正文/书名/章节、按书筛选与空态；编辑器支持关联书籍/章节、Markdown 编辑/预览、Ctrl+S 与来源锁定。阅读器四格式选区、标注面板和 AI 回答均可“存为笔记”；笔记页可跳回 TXT 字符偏移、PDF 页码或 EPUB CFI，并在阅读器 toast 确认。删除书籍后笔记保留，跳回入口明确禁用。
 - **备份与恢复**：设置页可导出 `VACUUM INTO` 数据库快照 + `settings.json` + `covers/` + `manifest.json`；恢复前校验清单与 SQLite 头，重启时先写 `safety/readflow-before-restore-*.db`，再替换数据库、封面与设置；失败保留原库并写恢复结果。
@@ -77,7 +78,7 @@ pnpm tauri build --debug --no-bundle
 
 ```powershell
 pnpm tauri build --bundles nsis
-# 安装包：src-tauri/target/release/bundle/nsis/ReadFlow_0.9.6_x64-setup.exe
+# 安装包：src-tauri/target/release/bundle/nsis/ReadFlow_0.9.7_x64-setup.exe
 # 便携 exe：src-tauri/target/release/readflow.exe
 ```
 

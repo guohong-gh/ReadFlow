@@ -2,6 +2,30 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 结构，版本号在正式发布后使用语义化版本。
 
+## [0.9.7] - 2026-12-17
+
+### 新增
+
+- **全书 AI 问答**（设置页「阅读助手」新增开关，默认关闭；证据预算 1000–16000 tokens，默认 4000）：
+  - **本地检索层**：`bookPlainDoc.ts` 统一抽取 EPUB / PDF / TXT / Markdown 纯文本与章节/页码锚点，`qa/chunker.ts` 按约 450 字分块（上限 600、句级重叠 60，不跨段）；`qa/lexicalIndex.ts` 提供中英文分词、停用词过滤与 BM25（标题加权）；`qa/indexCache.ts` 将索引分片写入 `textcache/`（manifest 最后写入，校验损坏/哈希不符按未命中重建），`qa/qaCorpus.ts` 维护最多 4 本内存 LRU。
+  - **扩检编排**：`qa/retriever.ts` 支持本章/全书范围、引号短语精确匹配高分补偿与同章邻块扩展；`qa/sufficiency.ts` 评估命中词覆盖与缺失点；`qa/qaOrchestrator.ts` 按「本章 → 全书 → 查询改写」逐级扩检，最多 2 轮扩检、最多 1 次改写、每次提问最多 2 次 LLM 调用，无证据时确定性声明未找到且不调用回答模型。
+  - **基于证据的回答与引用**：`qa/groundedPrompt.ts` 按证据预算与总预算组装带编号证据的提示词（只保留最近历史并按预算裁剪），系统提示要求仅依据证据、用 `[n]` 标注并在不足时声明「全书中未找到直接依据」；`qa/citations.ts` 解析引用编号、忽略越界引用，引用原文为召回文本的逐字前缀（≤120 字），证据总数（含选中文段）最多 6 条。
+  - **应用接入**：AI 面板支持全书问答阶段进度（建立索引 / 本章检索 / 全书检索 / 改写扩检）、取消、引用芯片（章节/页码）与回答存笔记时附带引用原文；点击引用经 `qa/citationJump.ts` 按锚点（href / 页码 / 章节名，字段不一致不回退）选择唯一命中、多候选弹出选择、无精确命中提示引用失效；删书时清理内存语料、索引与 textcache。
+  - **隐私边界**：默认关闭；首次开启保存时二次确认。开启后仅发送问题、检索命中的原文片段与对话历史；需要改写扩检时额外发送问题、已命中章节标题与未覆盖词，不发送正文段落。旧有解释/翻译/总结与关闭状态行为不变；无数据库迁移、无 Rust 命令改动，`context_json` 仅追加可选 `citations` / `retrieval` 字段。
+  - **兼容与缓存**：EPUB 全文缓存补充章节标题（旧缓存命中时补读目录并回写）；`crossBookLocate` 复用统一的整书纯文本抽取。
+
+### 修复
+
+- 引用跳转锚点校验：`href` 或页码双方都存在但不等时直接判定不匹配，不再回退到章节名，避免同名章节误跳。
+- 全书问答证据数量：选中文本置顶时仍遵守最多 6 条证据/引用上限（此前可为 7 条）。
+
+### 验证
+
+- `node scripts/check-qa-dialogue.mjs` 27/27、`node scripts/check-qa-retrieval.mjs` 20/20、`node scripts/check-text-locate.mjs` 38/38 通过。
+- 变异测试：临时去掉 `planCitationJump` 的精确命中过滤后 `check-qa-dialogue.mjs` 按预期失败（26/27），还原后复跑通过。
+- `pnpm typecheck`、`pnpm lint`、`pnpm build` 通过；构建仅保留 `bookPlainDoc.ts` 动态导入同时被静态导入的 `INEFFECTIVE_DYNAMIC_IMPORT` 提示。
+- 尚未执行真实 Tauri 应用内 E2E：真实 EPUB/PDF 整书抽取与旧缓存标题回填、真实 DeepSeek 请求、引用跳转高亮/多候选弹窗、首次开启隐私确认仍需在发布包中人工冒烟确认。
+
 ## [0.9.6] - 2026-12-16
 
 ### 新增

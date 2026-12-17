@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-vue-next';
 import type {
+  AiCitation,
   Annotation,
   Book,
   HighlightColor,
@@ -25,7 +26,8 @@ import type {
   ReaderSelection,
   ReaderTocItem,
 } from '@/types';
-import type { ReaderEngine } from '@/engines/reader';
+import type { LocateHit, ReaderEngine } from '@/engines/reader';
+import { errorMessage } from '@/utils/error';
 import { getNote } from '@/database/repositories/notes';
 import { useLibraryStore } from '@/stores/library';
 import { useUiStore } from '@/stores/ui';
@@ -43,6 +45,8 @@ import ReaderLocatePanel from '@/components/ReaderLocatePanel.vue';
 import ReaderStylePanel from '@/components/ReaderStylePanel.vue';
 import AiPanel from '@/components/AiPanel.vue';
 import NoteEditorModal from '@/components/NoteEditorModal.vue';
+import { citationQueryText, planCitationJump } from '@/services/qa/citationJump';
+import type { ChapterAnchor } from '@/services/qa/retriever';
 
 const route = useRoute();
 const router = useRouter();
@@ -198,6 +202,80 @@ const ai = useReaderAiSession({
 });
 const { aiOpen, aiSelection, aiRequest, aiPanelRef, openAiPanel, closeAiPanel, openAiNoteDoc } = ai;
 aiSession = ai;
+
+const aiAnchor = computed<ChapterAnchor | null>(() => {
+  const loc = location.value;
+  if (loc && (loc.href || loc.page !== null || loc.chapterTitle)) {
+    return { href: loc.href || null, page: loc.page, chapterTitle: loc.chapterTitle ?? null };
+  }
+  const sel = aiSelection.value;
+  const locator = sel?.locator;
+  if (locator) {
+    return {
+      href: locator.href ?? null,
+      page: locator.page ?? null,
+      chapterTitle: locator.chapterTitle ?? sel?.chapterTitle ?? null,
+    };
+  }
+  return null;
+});
+
+const citationBusy = ref(false);
+const citationOpen = ref(false);
+const citationCandidates = ref<LocateHit[]>([]);
+
+function citationCandidateLabel(hit: LocateHit): string {
+  const chapter = hit.chapterTitle?.trim();
+  const pageLabel = typeof hit.page === 'number' ? `第 ${hit.page} 页` : '';
+  const where = chapter || pageLabel || '正文';
+  const percentText = typeof hit.percent === 'number' ? ` · ${Math.round(hit.percent * 100)}%` : '';
+  return `${where}${percentText}`;
+}
+
+async function jumpToCitation(citation: AiCitation) {
+  const currentEngine = engine.value;
+  if (!currentEngine?.locateText || citationBusy.value) return;
+  const query = citationQueryText(citation.quote);
+  if (!query) {
+    ui.toast('这条引用没有可定位的原文。', 'error');
+    return;
+  }
+  citationBusy.value = true;
+  try {
+    const hits = await currentEngine.locateText(query, { scope: 'book', limit: 5 });
+    const plan = planCitationJump(citation, hits);
+    if (plan.kind === 'not_found') {
+      ui.toast('未在书中找到这段引用原文，可能书籍内容已变化，引用已失效。', 'error');
+      return;
+    }
+    if (plan.kind === 'jump') {
+      await currentEngine.display(plan.hit.target);
+      currentEngine.flash?.(plan.hit);
+      return;
+    }
+    citationCandidates.value = plan.candidates;
+    citationOpen.value = true;
+  } catch (err) {
+    ui.toast(`无法跳到引用位置：${errorMessage(err)}`, 'error');
+  } finally {
+    citationBusy.value = false;
+  }
+}
+
+async function chooseCitationCandidate(hit: LocateHit) {
+  const currentEngine = engine.value;
+  if (!currentEngine || citationBusy.value) return;
+  citationOpen.value = false;
+  citationBusy.value = true;
+  try {
+    await currentEngine.display(hit.target);
+    currentEngine.flash?.(hit);
+  } catch (err) {
+    ui.toast(`无法跳到引用位置：${errorMessage(err)}`, 'error');
+  } finally {
+    citationBusy.value = false;
+  }
+}
 
 const locate = useTextLocate({
   book: () => book.value,
@@ -675,10 +753,12 @@ onBeforeUnmount(() => {
         :book="book"
         :selection="aiSelection"
         :chapter-title="aiSelection?.chapterTitle ?? chapterLabel"
+        :anchor="aiAnchor"
         :request="aiRequest"
         :open="aiOpen"
         @close="closePanels()"
         @save-note="openAiNoteDoc"
+        @jump-citation="jumpToCitation"
       />
     </Transition>
 
@@ -781,6 +861,31 @@ onBeforeUnmount(() => {
         <button class="btn btn-primary" type="button" :disabled="noteSaving" @click="saveNote">
           {{ noteSaving ? '保存中…' : '保存批注' }}
         </button>
+      </template>
+    </BaseModal>
+
+    <BaseModal
+      :open="citationOpen"
+      title="选择引用位置"
+      width="480px"
+      @close="citationOpen = false"
+    >
+      <p class="reader-citation-hint">这段原文在书中出现了多次，请选择要跳转的位置：</p>
+      <div class="reader-citation-list">
+        <button
+          v-for="(hit, index) in citationCandidates"
+          :key="`${hit.target}:${index}`"
+          class="reader-citation-option"
+          type="button"
+          :disabled="citationBusy"
+          @click="chooseCitationCandidate(hit)"
+        >
+          <strong>{{ citationCandidateLabel(hit) }}</strong>
+          <span>{{ hit.excerpt }}</span>
+        </button>
+      </div>
+      <template #footer>
+        <button class="btn btn-ghost" type="button" @click="citationOpen = false">取消</button>
       </template>
     </BaseModal>
 
