@@ -1,13 +1,13 @@
 # ReadFlow
 
-本地优先的 Windows AI 电子书阅读器。导入时把书复制到可配置的书库目录（默认 `文档\ReadFlow\书库`），原始文件不做修改；数据存本机 SQLite；阅读与笔记离线可用，AI 能力按需接入 OpenAI 兼容接口。
+本地优先的 Windows AI 电子书阅读器。导入时把书复制到可配置的书库目录（默认 `<安装目录>\data\书库`），原始文件不做修改；数据（数据库、设置、封面、缓存、日志、WebView2 数据）统一存放在 `<安装目录>\data`，不默认写入 C 盘；阅读与笔记离线可用，AI 能力按需接入 OpenAI 兼容接口。
 
-当前状态：**0.9.9 已发布（应用内更新启动修复与 0.9.8 书库数据安全、阅读体验修复）。四种格式均可阅读、标注、做笔记并接入 OpenAI 兼容 AI；支持书库位置迁移/修复、两级删除（从书架移除/彻底删除）、EPUB 分页与连续滚动、滚轮翻页、窗口关闭前保存进度；设置页可检查并下载 `guohong-gh/ReadFlow` 最新 GitHub Release 的 Windows 安装包。干净 Windows 10/11 验证尚未执行，正式 1.0.0 需先完成该验证。**
+当前状态：**0.9.10 已发布（数据根迁移到安装目录、WebView2 不再占用 C 盘，以及 0.9.9 应用内更新启动修复）。四种格式均可阅读、标注、做笔记并接入 OpenAI 兼容 AI；支持书库位置迁移/修复、两级删除（从书架移除/彻底删除）、EPUB 分页与连续滚动、滚轮翻页、窗口关闭前保存进度；设置页可检查并下载 `guohong-gh/ReadFlow` 最新 GitHub Release 的 Windows 安装包。干净 Windows 10/11 验证尚未执行，正式 1.0.0 需先完成该验证。**
 
 ## 下载与安装
 
-- NSIS 安装包：[`ReadFlow_0.9.9_x64-setup.exe`](https://github.com/guohong-gh/ReadFlow/releases/download/v0.9.9/ReadFlow_0.9.9_x64-setup.exe)（8,065,241 B，内置 WebView2 Evergreen 引导程序）
-- 发布页与校验值：<https://github.com/guohong-gh/ReadFlow/releases/tag/v0.9.9>（Release 资产附带 `sha256:15bd7ac12aa25066c92cf1b7ae9b1b6a332079e7bf5d268a29cec949f3833267`）
+- NSIS 安装包：[`ReadFlow_0.9.10_x64-setup.exe`](https://github.com/guohong-gh/ReadFlow/releases/download/v0.9.10/ReadFlow_0.9.10_x64-setup.exe)（8,078,525 B，内置 WebView2 Evergreen 引导程序）
+- 发布页与校验值：<https://github.com/guohong-gh/ReadFlow/releases/tag/v0.9.10>（Release 资产附带 `sha256:3fafff60c1dea1c869da8e8b47bd8fffae305cdf2a065b29b347cbe3de4cd76e`）
 - 安装版已内置 WebView2 引导：干净 Windows 10 缺失 Runtime 时会在安装阶段自动补齐。应用内「设置 → 软件更新」默认从本仓库 GitHub Releases 检查并下载后续版本。
 - 安装包未做代码签名，首次运行时 Windows SmartScreen 可能提示“未知发布者”，需用户确认。
 
@@ -33,7 +33,7 @@
   - P1：PDF 命中矩形闪烁、首次建索引进度条（PDF 按页 / EPUB 按章）、PDF/EPUB 文本索引缓存到 `textcache/`（二次打开直接复用）、按书保存最近 5 条定位历史（迁移 v4 `locate_history`）、剪贴板像正文时自动填入并提示。
   - P2：繁简/异体字映射（OpenCC 3221 条单字繁→简，繁体查询可命中简体原文）；「书库」跨书定位（排除当前书，命中显示书名，点击打开目标书并自动定位闪烁；超 32MB TXT / 256MB EPUB / 512MB PDF 跳过并提示，PDF 256–512MB 提示改书内定位）；AI 辅助「只记得大意」（默认关闭、每次开面板重置，显式勾选后**仅把用户输入的大意描述**发给已配置的 AI 服务生成最多 5 个关键词，不发送书名、正文或位置，匹配仍在本机完成；无 Key/取消有明确提示）。
   - P3：候选结果可「复制结果」为 Markdown 或「导出 .md」（系统保存对话框，仅允许 `.md/.markdown/.txt`、≤2MB）；扫描版 PDF 明确提示先做 OCR；单本建索引显示当前页/章细节并可取消，跨书检索显示当前书名与按章/按页进度，可随时「取消」并停止后台抽取、不写缓存。
-- **软件更新（GitHub Releases）**：默认更新源为 [`guohong-gh/ReadFlow`](https://github.com/guohong-gh/ReadFlow)，设置页「软件更新」也可改填其他公开 GitHub 仓库 `owner/repo`（或粘贴完整仓库链接）。点击「检查更新」从 GitHub 最新 Release 获取版本、更新说明与 Windows 安装包，展示发布日期、大小与是否提供 SHA-256；「下载安装包」显示进度并保存到 `%APPDATA%\com.readflow.app\updates\`（仅接受 GitHub Releases HTTPS 链接与 `.exe/.msi`，有 `sha256:` digest 时校验通过才落盘），下载完成后可确认启动安装程序，也可直接打开发布页。手动更新，不做静默后台更新；未签名安装包仍可能触发 SmartScreen；需要仓库已发布带 `.exe/.msi` 的 Release。
+- **软件更新（GitHub Releases）**：默认更新源为 [`guohong-gh/ReadFlow`](https://github.com/guohong-gh/ReadFlow)，设置页「软件更新」也可改填其他公开 GitHub 仓库 `owner/repo`（或粘贴完整仓库链接）。点击「检查更新」从 GitHub 最新 Release 获取版本、更新说明与 Windows 安装包，展示发布日期、大小与是否提供 SHA-256；「下载安装包」显示进度并保存到 `<安装目录>\data\updates\`（仅接受 GitHub Releases HTTPS 链接与 `.exe/.msi`，有 `sha256:` digest 时校验通过才落盘），下载完成后可确认启动安装程序，也可直接打开发布页。手动更新，不做静默后台更新；未签名安装包仍可能触发 SmartScreen；需要仓库已发布带 `.exe/.msi` 的 Release。
 - **电子书下载**：侧栏「下载」页可直接搜索并下载电子书。内置公开源「古腾堡计划（Project Gutenberg）」，在 Rust 侧完成搜索与 EPUB/TXT 下载；「书源管理」支持填入 JSON 规则添加自定义书源，分**文件源**（单文件直下 EPUB/PDF/TXT/MD）与**章节源**（搜索 → 目录 → 逐章抓取正文 → 拼装 TXT，章节标题规范化为 `第N章 …` 以被 TXT 阅读器识别目录），规则支持点号/下标/带引号键字段路径、`{query}`/`{page}`/`{id}`/`{chapterId}` 等 URL 模板与自定义请求头。下载完成后自动走现有导入管线进入书架并清理临时文件；支持进度、取消、重试与远程封面代理（Rust 转 data URL）。不内置番茄小说等需登录/反爬的站点，此类平台需自备可用的 JSON 接口按章节源自填。
 - **持久化**：书籍、分类、收藏、阅读状态、阅读位置、阅读设置、主题、窗口尺寸、标注、定位历史跨进程保留。
 
@@ -78,7 +78,7 @@ pnpm tauri build --debug --no-bundle
 
 ```powershell
 pnpm tauri build --bundles nsis
-# 安装包：src-tauri/target/release/bundle/nsis/ReadFlow_0.9.9_x64-setup.exe
+# 安装包：src-tauri/target/release/bundle/nsis/ReadFlow_0.9.10_x64-setup.exe
 # 便携 exe：src-tauri/target/release/readflow.exe
 ```
 

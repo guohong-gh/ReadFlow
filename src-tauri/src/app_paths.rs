@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
+use crate::data_migration::DATA_SUBDIR;
 use crate::error::AppError;
 
 pub const DATA_DIR_ENV: &str = "READFLOW_DATA_DIR";
@@ -29,6 +30,36 @@ pub fn install_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
+fn probe_writable(dir: &Path) -> bool {
+    if fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(".write-test");
+    match fs::write(&probe, b"ok") {
+        Ok(()) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// 安装版数据根：安装目录下的 `data`，只有安装目录可写时启用。
+/// 测试/隔离运行仍由 `READFLOW_DATA_DIR` 覆盖并保持原有流程。
+pub fn install_data_dir() -> Option<PathBuf> {
+    let dir = install_dir()?.join(DATA_SUBDIR);
+    probe_writable(&dir).then_some(dir)
+}
+
+/// 在 `Builder::run` 前设置 Tauri 应用目录覆盖，使数据库、设置、日志、窗口状态与 WebView2 数据
+/// 全部跟随安装目录下的 `data`，不再写入 `%APPDATA%` / `%LOCALAPPDATA%`。
+pub fn context_directories_override() -> Option<PathBuf> {
+    if env_data_dir().is_some() {
+        return None;
+    }
+    install_data_dir()
+}
+
 pub fn env_data_dir() -> Option<String> {
     env::var(DATA_DIR_ENV)
         .ok()
@@ -36,7 +67,7 @@ pub fn env_data_dir() -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// 应用唯一数据根：仅安装版 `%APPDATA%\com.readflow.app`；
+/// 应用唯一数据根：安装版为 `<安装目录>\data`（通过 Tauri 目录覆盖设置）；
 /// `READFLOW_DATA_DIR` 仅作测试/隔离运行覆盖。
 pub fn app_data_root(app: &AppHandle) -> Result<PathBuf, AppError> {
     if let Some(custom) = env_data_dir() {

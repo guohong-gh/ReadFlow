@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, SqliteConnection};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 
 use crate::app_paths::{self, app_data_root, install_dir};
 use crate::error::AppError;
@@ -147,14 +147,9 @@ fn migration_log_path(data_root: &Path) -> PathBuf {
 }
 
 fn default_library_root(app: &AppHandle) -> Result<String, AppError> {
-    let documents = app.path().document_dir().map_err(|err| {
-        AppError::new("PATH_ERROR", "无法定位文档目录").with_detail(err.to_string())
-    })?;
-    Ok(documents
-        .join("ReadFlow")
-        .join("书库")
-        .to_string_lossy()
-        .into_owned())
+    // 书库默认跟随应用数据根（安装版为 `<安装目录>\data\书库`），不再写入 C 盘“文档”。
+    let data_root = app_data_root(app)?;
+    Ok(data_root.join("书库").to_string_lossy().into_owned())
 }
 
 fn default_config(app: &AppHandle) -> Result<LibraryConfig, AppError> {

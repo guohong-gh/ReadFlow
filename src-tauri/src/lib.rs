@@ -2,6 +2,7 @@ mod ai;
 mod app_paths;
 mod backup;
 mod books;
+mod data_migration;
 mod db;
 mod db_ops;
 mod download;
@@ -61,6 +62,20 @@ pub fn run() {
     if let Some(url) = app_paths::custom_db_url() {
         sql_builder = sql_builder.add_migrations(&url, sqlite_migrations());
     }
+    // 生产安装版把应用目录（数据库、设置、日志、WebView2 等）统一切到 `<安装目录>\data`；
+    // 首次启动先把旧 `%APPDATA%\com.readflow.app` 数据完整复制到新根，失败则回退旧目录保证可读。
+    let mut data_override = app_paths::context_directories_override();
+    if let Some(root) = data_override.clone()
+        && let Err(err) = data_migration::prepare_data_root(&root)
+    {
+        eprintln!("数据目录迁移失败，暂继续使用旧数据目录：{err}");
+        data_override = None;
+    }
+    let mut context = tauri::generate_context!();
+    if let Some(root) = data_override {
+        context.config_mut().app.app_directories_override =
+            Some(tauri::utils::config::AppDirectoriesOverride::Root(root));
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -69,6 +84,7 @@ pub fn run() {
         .setup(|app| {
             if let Ok(root) = app_paths::app_data_root(app.handle()) {
                 let _ = app_paths::ensure_dir(&root);
+                data_migration::finalize_library_remap(&root);
             }
             if let Err(err) = logging::init(app.handle()) {
                 eprintln!("日志初始化失败: {err}");
@@ -131,6 +147,6 @@ pub fn run() {
             download::download_fetch_cover,
             logging::log_event,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running ReadFlow");
 }
