@@ -554,11 +554,13 @@ fn launch_installer(file: &Path, is_msi: bool) -> std::io::Result<()> {
     {
         // 安装版默认按机器安装，需要管理员权限；CreateProcess 无法提升权限（os error 740），
         // 必须通过 ShellExecuteW 的 runas 动作交由系统弹出 UAC。
+        // NSIS 安装包支持静默更新：/S 静默安装，/UPDATE 保留数据与快捷方式，
+        // /R 安装完成后由安装器以当前用户身份重新启动 ReadFlow。
         if is_msi {
-            let params = format!("/i \"{}\"", file.to_string_lossy());
+            let params = format!("/i \"{}\" /qb /norestart", file.to_string_lossy());
             shell_execute_runas(Path::new("msiexec.exe"), Some(&params))
         } else {
-            shell_execute_runas(file, None)
+            shell_execute_runas(file, Some("/S /UPDATE /R"))
         }
     }
     #[cfg(not(windows))]
@@ -570,12 +572,19 @@ fn launch_installer(file: &Path, is_msi: bool) -> std::io::Result<()> {
                 .spawn()
                 .map(|_| ())
         } else {
-            Command::new(file).spawn().map(|_| ())
+            Command::new(file)
+                .arg("/S")
+                .arg("/UPDATE")
+                .arg("/R")
+                .spawn()
+                .map(|_| ())
         }
     }
 }
 
-/// 启动已下载到 `updates/` 的安装包；拒绝运行该目录之外的任何文件。
+/// 启动已下载到 `updates/` 的安装包完成静默更新并自动重启。
+/// 拒绝运行该目录之外的任何文件；安装器成功启动后，当前进程自动退出，
+/// 由 NSIS 安装器的 `/R` 参数在安装完成后重新拉起新版本。
 #[tauri::command]
 pub fn update_open_installer(app: AppHandle, path: String) -> Result<(), AppError> {
     let dir = updates_dir(&app)?;
@@ -608,7 +617,15 @@ pub fn update_open_installer(app: AppHandle, path: String) -> Result<(), AppErro
             format!("无法启动更新安装程序：{hint}"),
         )
         .with_detail(err.to_string())
-    })
+    })?;
+    // 给前端返回结果并展示“正在重启更新”的短暂时间，然后退出当前进程，
+    // 让安装器完成覆盖安装并通过 /R 自动重启新版本。
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(600));
+        handle.exit(0);
+    });
+    Ok(())
 }
 
 #[cfg(test)]

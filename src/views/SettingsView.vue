@@ -414,10 +414,16 @@ async function checkUpdateAction() {
   }
 }
 
-async function downloadUpdateAction() {
+async function downloadAndInstallUpdateAction() {
   const info = updateInfo.value;
   const asset = info?.asset;
   if (!info || !asset || updateDownloading.value) return;
+  const confirmed = await ui.askConfirm({
+    title: '下载并更新 ReadFlow',
+    message: `将下载 v${info.latestVersion} 安装包，下载完成后自动关闭 ReadFlow、静默安装更新并重新启动。安装包未做代码签名，Windows 可能提示“未知发布者”；如弹出管理员授权（UAC）请选择“是”。`,
+    confirmText: '下载并更新',
+  });
+  if (!confirmed) return;
   updateDownloading.value = true;
   downloadedUpdate.value = null;
   updateProgress.value = { downloaded: 0, total: asset.size };
@@ -430,16 +436,32 @@ async function downloadUpdateAction() {
     downloadedUpdate.value = result;
     updateMessageTone.value = 'ok';
     updateMessage.value = result.sha256Verified
-      ? '安装包已下载并通过 SHA-256 校验。'
-      : '安装包已下载（GitHub Release 未提供校验值）。';
-    ui.toast('更新安装包下载完成', 'success');
+      ? '更新包已下载并通过 SHA-256 校验，正在准备重启更新…'
+      : '更新包已下载，正在准备重启更新…';
+    ui.toast('下载完成，即将重启并更新', 'success');
   } catch (err) {
     updateProgress.value = null;
     updateMessageTone.value = 'bad';
     updateMessage.value = `下载更新失败：${errorMessage(err, '请稍后重试')}`;
     ui.toast('下载更新失败', 'error');
+    return;
   } finally {
     updateDownloading.value = false;
+  }
+  await runUpdateInstaller(downloadedUpdate.value);
+}
+
+async function runUpdateInstaller(file: DownloadedUpdate | null) {
+  if (!file) return;
+  try {
+    await launchUpdateInstaller(file.path);
+    updateMessageTone.value = 'ok';
+    updateMessage.value = '正在退出并安装更新，安装完成后将自动重新启动 ReadFlow…';
+    ui.toast('正在重启并更新', 'success');
+  } catch (err) {
+    updateMessageTone.value = 'bad';
+    updateMessage.value = `无法启动更新安装程序：${errorMessage(err, '请稍后重试或手动打开更新文件')}`;
+    ui.toast('无法启动更新安装程序', 'error');
   }
 }
 
@@ -447,20 +469,12 @@ async function installUpdateAction() {
   const file = downloadedUpdate.value;
   if (!file) return;
   const confirmed = await ui.askConfirm({
-    title: '运行更新安装包',
-    message: `即将运行 ${file.name} 完成更新。安装包未做代码签名，Windows 可能提示“未知发布者”；安装完成后请重新打开 ReadFlow。`,
-    confirmText: '运行安装程序',
+    title: '重启并更新 ReadFlow',
+    message: `即将关闭 ReadFlow，自动安装 ${file.name} 并在安装完成后重新启动。安装包未做代码签名，Windows 可能提示“未知发布者”；如弹出管理员授权（UAC）请选择“是”。`,
+    confirmText: '重启并更新',
   });
   if (!confirmed) return;
-  try {
-    await launchUpdateInstaller(file.path);
-    updateMessageTone.value = 'ok';
-    updateMessage.value = '已启动安装程序，请按提示完成更新后重新打开 ReadFlow。';
-    ui.toast('已启动安装程序', 'success');
-  } catch (err) {
-    updateMessageTone.value = 'bad';
-    updateMessage.value = `无法启动安装程序：${errorMessage(err, '请手动打开更新文件')}`;
-  }
+  await runUpdateInstaller(file);
 }
 
 async function openUpdateRelease() {
@@ -1298,10 +1312,10 @@ async function revealCopyDir() {
             class="btn btn-primary"
             type="button"
             :disabled="updateDownloading"
-            @click="downloadUpdateAction"
+            @click="downloadAndInstallUpdateAction"
           >
             <Download :size="15" />
-            {{ updateDownloading ? '正在下载…' : '下载安装包' }}
+            {{ updateDownloading ? '正在下载…' : '下载并更新' }}
           </button>
         </div>
         <p v-else class="update-asset-missing">
@@ -1309,15 +1323,15 @@ async function revealCopyDir() {
         </p>
         <div v-if="downloadedUpdate" class="update-downloaded">
           <div>
-            <strong>安装包已就绪</strong>
+            <strong>更新包已就绪</strong>
             <p>
               {{ downloadedUpdate.name }} · {{ formatUpdateBytes(downloadedUpdate.bytes) }} ·
               {{ downloadedUpdate.sha256Verified ? 'SHA-256 校验通过' : '未提供 SHA-256 校验' }}
             </p>
-            <span class="update-path">{{ downloadedUpdate.path }}</span>
+            <span class="update-path">点击右侧按钮后会自动关闭软件、静默安装并重新启动</span>
           </div>
           <button class="btn btn-primary" type="button" @click="installUpdateAction">
-            运行安装程序
+            重启并更新
           </button>
         </div>
       </div>
