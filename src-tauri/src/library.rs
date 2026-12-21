@@ -463,7 +463,7 @@ fn migration_id() -> String {
     format!("m{}", now_ms())
 }
 
-fn safe_target_name(source: &Path, book_id: &str, title: &str) -> String {
+pub(crate) fn safe_target_name(source: &Path, book_id: &str, title: &str) -> String {
     if let Some(name) = source.file_name().and_then(|n| n.to_str()) {
         let clean = name.trim();
         let has_sep = clean.contains('/') || clean.contains('\\');

@@ -2,6 +2,14 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 结构，版本号在正式发布后使用语义化版本。
 
+## [0.9.11] - 2026-12-21
+
+### 修复
+
+- **旧版书籍副本自动归位到当前书库**：启动时扫描数据库 `books.storage_path`，若仍指向旧安装目录、旧便携版目录（如 `release\ReadFlow_0.9.4_portable\books`）或当前书库之外的本地副本，自动复制到 `library.json` 指定的当前书库根（默认 `<安装目录>\data\书库`），SHA-256 校验通过后更新 `storage_path` / `storage_relpath` 并清除缺失标记。
+- 归位采用 `.part` 临时文件 + 全文件 SHA-256 校验，不覆盖内容不同的同名目标文件（保留旧路径并跳过），不删除旧文件；重复启动幂等。
+- 修复 `copy_file_verified` 对非数据库文件只校验长度的不足，统一校验复制前后 SHA-256。
+
 ## [0.9.10] - 2026-12-21
 
 ### 修复

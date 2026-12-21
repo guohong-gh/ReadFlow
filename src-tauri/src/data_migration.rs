@@ -105,32 +105,48 @@ fn copy_file_verified(from: &Path, to: &Path) -> Result<(), String> {
         let _ = fs::remove_file(&part);
         return Err(format!("文件复制长度不一致：{}", from.display()));
     }
-    if from.extension().and_then(|e| e.to_str()) == Some("db") {
-        let mut copied =
-            File::open(&part).map_err(|e| format!("校验目标文件失败 {}: {e}", part.display()))?;
-        let mut dst_hash = <sha2::Sha256 as sha2::Digest>::new();
-        let mut cbuf = [0u8; 64 * 1024];
-        loop {
-            let read = copied
-                .read(&mut cbuf)
-                .map_err(|e| format!("校验目标文件失败 {}: {e}", part.display()))?;
-            if read == 0 {
-                break;
-            }
-            use sha2::Digest;
-            dst_hash.update(&cbuf[..read]);
+    let mut copied =
+        File::open(&part).map_err(|e| format!("校验目标文件失败 {}: {e}", part.display()))?;
+    let mut dst_hash = <sha2::Sha256 as sha2::Digest>::new();
+    let mut cbuf = [0u8; 64 * 1024];
+    loop {
+        let read = copied
+            .read(&mut cbuf)
+            .map_err(|e| format!("校验目标文件失败 {}: {e}", part.display()))?;
+        if read == 0 {
+            break;
         }
         use sha2::Digest;
-        if src_hash.finalize() != dst_hash.finalize() {
-            let _ = fs::remove_file(&part);
-            return Err(format!("数据库复制校验不一致：{}", from.display()));
-        }
+        dst_hash.update(&cbuf[..read]);
+    }
+    use sha2::Digest;
+    if src_hash.finalize() != dst_hash.finalize() {
+        let _ = fs::remove_file(&part);
+        return Err(format!("文件复制校验不一致：{}", from.display()));
     }
     if to.exists() {
         let _ = fs::remove_file(to);
     }
     fs::rename(&part, to).map_err(|e| format!("提交目标文件失败 {}: {e}", to.display()))?;
     Ok(())
+}
+
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut file = File::open(path).map_err(|e| format!("读取文件失败 {}: {e}", path.display()))?;
+    let mut hash = <sha2::Sha256 as sha2::Digest>::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buf)
+            .map_err(|e| format!("读取文件失败 {}: {e}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        use sha2::Digest;
+        hash.update(&buf[..read]);
+    }
+    use sha2::Digest;
+    Ok(hex::encode(hash.finalize()))
 }
 
 fn copy_tree(from: &Path, to: &Path, skip_updates: bool) -> Result<(), String> {
@@ -394,6 +410,137 @@ async fn update_db_library_paths(
     Ok(changed)
 }
 
+fn path_inside(path: &Path, root: &Path) -> bool {
+    let normalize = |p: &Path| {
+        p.canonicalize()
+            .unwrap_or_else(|_| crate::library::lexical_normalize(p))
+    };
+    normalize(path).starts_with(normalize(root))
+}
+
+async fn normalize_legacy_copies_async(
+    db_path: &Path,
+    library_root: &Path,
+) -> Result<usize, String> {
+    use sqlx::{Connection, SqliteConnection};
+    if !db_path.is_file() {
+        return Ok(0);
+    }
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(db_path)
+        .create_if_missing(false);
+    let mut conn = SqliteConnection::connect_with(&options)
+        .await
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT id, title, storage_path, storage_relpath FROM books \
+         WHERE storage_path IS NOT NULL AND TRIM(storage_path) <> ''",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .map_err(|e| e.to_string())?;
+    let mut changed = 0usize;
+    for (id, title, storage_path, storage_relpath) in rows {
+        let Some(storage_path) = storage_path else {
+            continue;
+        };
+        let source = PathBuf::from(&storage_path);
+        if !source.is_file() {
+            continue;
+        }
+        let inside = path_inside(&source, library_root);
+        if inside
+            && storage_relpath
+                .as_deref()
+                .is_some_and(|rel| !rel.trim().is_empty())
+        {
+            continue;
+        }
+        if inside {
+            let root_norm = library_root
+                .canonicalize()
+                .unwrap_or_else(|_| crate::library::lexical_normalize(library_root));
+            let src_norm = source
+                .canonicalize()
+                .unwrap_or_else(|_| crate::library::lexical_normalize(&source));
+            let Ok(rel) = src_norm.strip_prefix(&root_norm) else {
+                continue;
+            };
+            let rel_text = rel.to_string_lossy().replace('\\', "/");
+            sqlx::query("UPDATE books SET storage_relpath = ? WHERE id = ?")
+                .bind(rel_text)
+                .bind(&id)
+                .execute(&mut conn)
+                .await
+                .map_err(|e| e.to_string())?;
+            changed += 1;
+            continue;
+        }
+        fs::create_dir_all(library_root).map_err(|e| format!("创建书库目录失败：{e}"))?;
+        let name = crate::library::safe_target_name(&source, &id, &title);
+        let target = library_root.join(&name);
+        if target.exists() {
+            let same = match (sha256_file(&source), sha256_file(&target)) {
+                (Ok(a), Ok(b)) => a == b,
+                _ => false,
+            };
+            if !same {
+                // 目标已存在且内容不同：不覆盖，保留旧路径，避免破坏用户文件。
+                continue;
+            }
+        } else {
+            copy_file_verified(&source, &target)?;
+        }
+        let new_path = target.to_string_lossy().into_owned();
+        let rel = name.replace('\\', "/");
+        sqlx::query(
+            "UPDATE books SET storage_path = ?, storage_relpath = ?, missing = 0 WHERE id = ?",
+        )
+        .bind(&new_path)
+        .bind(&rel)
+        .bind(&id)
+        .execute(&mut conn)
+        .await
+        .map_err(|e| e.to_string())?;
+        changed += 1;
+    }
+    Ok(changed)
+}
+
+/// 把仍指向旧安装目录/旧便携目录的本地书籍副本归位到当前书库根，并更新数据库路径。
+/// 只复制校验、不删除旧文件；旧目录可在确认新版阅读正常后手动清理。
+pub fn normalize_legacy_copies(root: &Path) {
+    let db_path = root.join("readflow.db");
+    if !db_path.is_file() {
+        return;
+    }
+    let Some(config) = read_json(&root.join("library.json")) else {
+        return;
+    };
+    let Some(library_root) = config
+        .get("root")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+    else {
+        return;
+    };
+    if !library_root.is_absolute() {
+        return;
+    }
+    if let Some(log) = read_json(&root.join("library-migration.json"))
+        && matches!(
+            log.get("state").and_then(Value::as_str),
+            Some("running") | Some("rollback_required")
+        )
+    {
+        return;
+    }
+    match tauri::async_runtime::block_on(normalize_legacy_copies_async(&db_path, &library_root)) {
+        Ok(_) => {}
+        Err(err) => eprintln!("旧书籍副本归位失败（将在下次启动重试）: {err}"),
+    }
+}
+
 /// 在窗口加载前执行：把旧默认文档书库的数据库路径更新为新数据根下的书库。
 pub fn finalize_library_remap(root: &Path) {
     let remap_path = root.join(LIBRARY_REMAP_FILE);
@@ -490,6 +637,7 @@ mod tests {
         assert!(!staging.join("updates").exists());
         assert!(!staging.join("config.lock").exists());
         assert!(!target.exists());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -581,6 +729,102 @@ mod tests {
         assert!(err.contains("已有内容"));
         assert!(legacy.join("readflow.db").is_file());
         assert!(!dir.join("install").join(STAGING_SUBDIR).exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn normalizes_legacy_book_copies_into_library_root() {
+        let dir = temp_dir("normalize");
+        let library_root = dir.join("new_library");
+        let old_dir = dir.join("old_portable").join("books");
+        fs::create_dir_all(&library_root).unwrap();
+        fs::create_dir_all(&old_dir).unwrap();
+        let old_book = old_dir.join("示例 [aaaaaaaa].txt");
+        fs::write(&old_book, b"legacy-copy").unwrap();
+        let conflict_old = old_dir.join("冲突 [bbbbbbbb].txt");
+        fs::write(&conflict_old, b"new-content").unwrap();
+        fs::write(library_root.join("冲突 [bbbbbbbb].txt"), b"old-content").unwrap();
+        let db_path = dir.join("readflow.db");
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&db_path)
+            .create_if_missing(true);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE books (id TEXT, title TEXT, storage_path TEXT, storage_relpath TEXT, missing INTEGER DEFAULT 1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (id, title, storage, rel) in [
+            (
+                "aaaaaaaa-1",
+                "示例",
+                old_book.to_string_lossy().into_owned(),
+                None::<String>,
+            ),
+            (
+                "bbbbbbbb-1",
+                "冲突",
+                conflict_old.to_string_lossy().into_owned(),
+                None::<String>,
+            ),
+        ] {
+            sqlx::query(
+                "INSERT INTO books (id, title, storage_path, storage_relpath) VALUES (?, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(title)
+            .bind(storage)
+            .bind(rel)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        pool.close().await;
+
+        let changed = normalize_legacy_copies_async(&db_path, &library_root)
+            .await
+            .unwrap();
+        assert_eq!(changed, 1);
+        let target = library_root.join("示例 [aaaaaaaa].txt");
+        assert_eq!(fs::read(&target).unwrap(), b"legacy-copy");
+        assert!(old_book.is_file());
+        assert_eq!(
+            fs::read(library_root.join("冲突 [bbbbbbbb].txt")).unwrap(),
+            b"old-content"
+        );
+
+        let options = sqlx::sqlite::SqliteConnectOptions::new().filename(&db_path);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+        let row: (String, Option<String>, i64) = sqlx::query_as(
+            "SELECT storage_path, storage_relpath, missing FROM books WHERE id = 'aaaaaaaa-1'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(row.0, target.to_string_lossy());
+        assert_eq!(row.1.as_deref(), Some("示例 [aaaaaaaa].txt"));
+        assert_eq!(row.2, 0);
+        let conflict_path: String =
+            sqlx::query_scalar("SELECT storage_path FROM books WHERE id = 'bbbbbbbb-1'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(conflict_path, conflict_old.to_string_lossy());
+        pool.close().await;
+
+        let again = normalize_legacy_copies_async(&db_path, &library_root)
+            .await
+            .unwrap();
+        assert_eq!(again, 0);
         let _ = fs::remove_dir_all(dir);
     }
 
