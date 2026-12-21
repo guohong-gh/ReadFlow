@@ -85,7 +85,7 @@ pub fn run() {
             if let Ok(root) = app_paths::app_data_root(app.handle()) {
                 let _ = app_paths::ensure_dir(&root);
                 data_migration::finalize_library_remap(&root);
-                data_migration::normalize_legacy_copies(&root);
+                data_migration::reconcile_library_root(&root);
             }
             if let Err(err) = logging::init(app.handle()) {
                 eprintln!("日志初始化失败: {err}");

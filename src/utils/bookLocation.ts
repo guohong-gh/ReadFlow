@@ -15,20 +15,19 @@ export interface BookLocation {
 }
 
 /**
- * 把内部双路径（filePath / storagePath）收敛成单一用户概念“书籍存储位置”。
- * 有本地副本时读取副本；副本尚未创建时退回导入来源。
+ * 只展示当前安装目录书库里的本地副本；不再声称直接读取导入来源文件。
  */
 export function resolveBookLocation(
   book: Pick<Book, 'filePath' | 'storagePath'>,
 ): BookLocation {
   const usingCopy = Boolean(book.storagePath);
   return {
-    path: book.storagePath || book.filePath,
+    path: book.storagePath ?? '',
     usingCopy,
-    label: usingCopy ? '本地副本' : '导入来源',
+    label: usingCopy ? '本地副本' : '未入库',
     caption: usingCopy
       ? '实际阅读文件的存储位置'
-      : '尚未创建本地副本，ReadFlow 直接读取导入来源文件',
-    hasSourceDetail: usingCopy,
+      : '当前安装目录书库中没有这本书的文件',
+    hasSourceDetail: false,
   };
 }

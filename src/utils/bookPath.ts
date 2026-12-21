@@ -1,6 +1,6 @@
 import type { Book } from '@/types';
 
-/** 阅读、缺失检查都用这条路径：有副本用副本，没有才回原文件。 */
-export function readPathOf(book: Pick<Book, 'storagePath' | 'filePath'>): string {
-  return book.storagePath || book.filePath;
+/** 书籍只用当前书库目录里的本地副本；不再回退到导入时的外部原文件路径。 */
+export function readPathOf(book: Pick<Book, 'storagePath'>): string {
+  return book.storagePath ?? '';
 }

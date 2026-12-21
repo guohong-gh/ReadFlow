@@ -2,12 +2,12 @@
 
 本地优先的 Windows AI 电子书阅读器。导入时把书复制到可配置的书库目录（默认 `<安装目录>\data\书库`），原始文件不做修改；数据（数据库、设置、封面、缓存、日志、WebView2 数据）统一存放在 `<安装目录>\data`，不默认写入 C 盘；阅读与笔记离线可用，AI 能力按需接入 OpenAI 兼容接口。
 
-当前状态：**0.9.11 已发布（旧版书籍副本自动归位到当前书库，且 0.9.10 数据根迁移到安装目录、WebView2 不再占用 C 盘）。四种格式均可阅读、标注、做笔记并接入 OpenAI 兼容 AI；支持书库位置迁移/修复、两级删除（从书架移除/彻底删除）、EPUB 分页与连续滚动、滚轮翻页、窗口关闭前保存进度；设置页可检查并下载 `guohong-gh/ReadFlow` 最新 GitHub Release 的 Windows 安装包。干净 Windows 10/11 验证尚未执行，正式 1.0.0 需先完成该验证。**
+当前状态：**0.9.12 已发布（书库只认安装目录书库里的实际文件，不再扫描或回退到任何外部目录；数据统一存放在安装目录 `data` 下，WebView2 缓存与日志不占 C 盘）。四种格式均可阅读、标注、做笔记并接入 OpenAI 兼容 AI；支持书库位置迁移/修复、两级删除（从书架移除/彻底删除）、EPUB 分页与连续滚动、滚轮翻页、窗口关闭前保存进度；设置页可检查并下载 `guohong-gh/ReadFlow` 最新 GitHub Release 的 Windows 安装包。干净 Windows 10/11 验证尚未执行，正式 1.0.0 需先完成该验证。**
 
 ## 下载与安装
 
-- NSIS 安装包：[`ReadFlow_0.9.11_x64-setup.exe`](https://github.com/guohong-gh/ReadFlow/releases/download/v0.9.11/ReadFlow_0.9.11_x64-setup.exe)（8,084,523 B，内置 WebView2 Evergreen 引导程序）
-- 发布页与校验值：<https://github.com/guohong-gh/ReadFlow/releases/tag/v0.9.11>（Release 资产附带 `sha256:e57d8a78d120cecbff76e5841d1038537fcef6e15fcc9a82b04a61efa169b455`）
+- NSIS 安装包：[`ReadFlow_0.9.12_x64-setup.exe`](https://github.com/guohong-gh/ReadFlow/releases/download/v0.9.12/ReadFlow_0.9.12_x64-setup.exe)（8,081,618 B，内置 WebView2 Evergreen 引导程序）
+- 发布页与校验值：<https://github.com/guohong-gh/ReadFlow/releases/tag/v0.9.12>（Release 资产附带 `sha256:11ec8fba9becf24061ad671d1c1e77603092bc378e7aa59b58971ef90b6eae37`）
 - 安装版已内置 WebView2 引导：干净 Windows 10 缺失 Runtime 时会在安装阶段自动补齐。应用内「设置 → 软件更新」默认从本仓库 GitHub Releases 检查并下载后续版本。
 - 安装包未做代码签名，首次运行时 Windows SmartScreen 可能提示“未知发布者”，需用户确认。
 
@@ -78,7 +78,7 @@ pnpm tauri build --debug --no-bundle
 
 ```powershell
 pnpm tauri build --bundles nsis
-# 安装包：src-tauri/target/release/bundle/nsis/ReadFlow_0.9.11_x64-setup.exe
+# 安装包：src-tauri/target/release/bundle/nsis/ReadFlow_0.9.12_x64-setup.exe
 # 便携 exe：src-tauri/target/release/readflow.exe
 ```
 

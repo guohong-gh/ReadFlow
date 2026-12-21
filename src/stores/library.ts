@@ -3,7 +3,6 @@ import { defineStore } from 'pinia';
 import type { Book, BookStatus, Category, ImportSummary } from '@/types';
 import {
   addCategory,
-  backfillBookCopies,
   checkMissingFiles,
   loadLibrary,
   purgeBookRecord,
@@ -40,15 +39,19 @@ export const useLibraryStore = defineStore('library', () => {
   const filteredBooks = computed(() => {
     const keyword = search.value.trim().toLowerCase();
     const visible = books.value.filter((book) => {
-      if (filter.value === 'favorite' && !book.favorite) return false;
-      if (filter.value === 'missing' && !book.missing) return false;
-      if (
-        filter.value !== 'all' &&
-        filter.value !== 'favorite' &&
-        filter.value !== 'missing' &&
-        book.status !== filter.value
-      ) {
-        return false;
+      if (filter.value === 'missing') {
+        if (!book.missing) return false;
+      } else {
+        // 安装目录书库里没有实际文件的记录不进入书架；缺失记录只在“只看缺失”里查看。
+        if (book.missing) return false;
+        if (filter.value === 'favorite' && !book.favorite) return false;
+        if (
+          filter.value !== 'all' &&
+          filter.value !== 'favorite' &&
+          book.status !== filter.value
+        ) {
+          return false;
+        }
       }
       if (!keyword) return true;
       return (
@@ -67,18 +70,21 @@ export const useLibraryStore = defineStore('library', () => {
     });
   });
 
-  const stats = computed(() => ({
-    total: books.value.length,
-    unread: books.value.filter((b) => b.status === 'unread').length,
-    reading: books.value.filter((b) => b.status === 'reading').length,
-    finished: books.value.filter((b) => b.status === 'finished').length,
-    favorite: books.value.filter((b) => b.favorite).length,
-    missing: books.value.filter((b) => b.missing).length,
-  }));
+  const stats = computed(() => {
+    const present = books.value.filter((b) => !b.missing);
+    return {
+      total: present.length,
+      unread: present.filter((b) => b.status === 'unread').length,
+      reading: present.filter((b) => b.status === 'reading').length,
+      finished: present.filter((b) => b.status === 'finished').length,
+      favorite: present.filter((b) => b.favorite).length,
+      missing: books.value.filter((b) => b.missing).length,
+    };
+  });
 
   const recentBooks = computed(() =>
     books.value
-      .filter((book) => book.lastOpenedAt)
+      .filter((book) => book.lastOpenedAt && !book.missing)
       .slice()
       .sort((a, b) => (b.lastOpenedAt ?? '').localeCompare(a.lastOpenedAt ?? ''))
       .slice(0, 6),
@@ -103,7 +109,6 @@ export const useLibraryStore = defineStore('library', () => {
       if (!checkedOnce.value) {
         checkedOnce.value = true;
         books.value = await checkMissingFiles(books.value);
-        void backfillCopies();
       }
     } catch (err) {
       error.value = messageOf(err);
@@ -121,7 +126,6 @@ export const useLibraryStore = defineStore('library', () => {
       categories.value = data.categories;
       error.value = null;
       ui.toast('书架已刷新', 'success');
-      void backfillCopies();
     } catch (err) {
       error.value = messageOf(err);
       ui.toast(`刷新失败：${error.value}`, 'error');
@@ -282,15 +286,6 @@ export const useLibraryStore = defineStore('library', () => {
   async function setViewMode(mode: ViewMode) {
     viewMode.value = mode;
     await writeSetting('viewMode', mode);
-  }
-
-  /** 后台补齐旧记录的本地副本，不阻塞书架展示。 */
-  async function backfillCopies() {
-    try {
-      await backfillBookCopies(books.value, (id, storagePath) => updateLocal(id, { storagePath }));
-    } catch {
-      /* 补建失败保持原文件引用，不打扰用户 */
-    }
   }
 
   function updateLocal(id: string, patch: Partial<Book>) {

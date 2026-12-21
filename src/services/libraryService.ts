@@ -16,7 +16,6 @@ import { readPathOf } from '@/utils/bookPath';
 import { mapLimit } from '@/utils/async';
 
 const STAT_CONCURRENCY = 8;
-const COPY_CONCURRENCY = 2;
 
 export async function loadLibrary(): Promise<{ books: Book[]; categories: Category[] }> {
   // 便携版移动目录 / 书库迁移后，按 storage_relpath 修复绝对路径，再加载书架。
@@ -38,80 +37,40 @@ export async function loadLibrary(): Promise<{ books: Book[]; categories: Catego
 export async function checkMissingFiles(books: Book[]): Promise<Book[]> {
   if (!books.length) return books;
   const stats = await mapLimit(books, STAT_CONCURRENCY, async (book) => {
+    // 只检查当前书库里的本地副本；没有副本或文件不在书库中即视为缺失，
+    // 不再回退到原始导入路径，也不自动从外部路径补建副本。
+    if (!book.storagePath) {
+      return { book, exists: false };
+    }
     try {
       const stat = await invoke<FileStat>('file_stat', { path: readPathOf(book) });
-      if (!stat.exists && book.storagePath) {
-        // 副本被手工删掉时回退原文件，并清空副本记录，等待下次补建。
-        const origin = await invoke<FileStat>('file_stat', { path: book.filePath });
-        return { book, stat: origin, lostCopy: origin.exists };
-      }
-      return { book, stat, lostCopy: false };
+      return { book, exists: stat.exists };
     } catch {
-      return { book, stat: { exists: false, size: 0, mtime: 0 } as FileStat, lostCopy: false };
+      return { book, exists: false };
     }
   });
 
   const changed: Array<{ id: string; missing: boolean }> = [];
-  const lostCopies: string[] = [];
-  const updated = stats.map(({ book, stat, lostCopy }) => {
-    const missing = !stat.exists;
-    const missingReason = missing
-      ? book.storagePath
-        ? '书库副本与原始导入文件均不存在，可能已被移动或删除'
-        : '原始导入文件已被移动或删除'
-      : null;
+  const updated = stats.map(({ book, exists }) => {
+    const missing = !exists;
+    const missingReason = missing ? '书库目录中不存在该书的文件，请重新导入或重新定位' : null;
     if (missing !== book.missing) {
       changed.push({ id: book.id, missing });
     }
-    if (lostCopy) lostCopies.push(book.id);
-    if (missing === book.missing && !lostCopy && missingReason === (book.missingReason ?? null)) {
+    if (missing === book.missing && missingReason === (book.missingReason ?? null)) {
       return book;
     }
     return {
       ...book,
       missing,
       missingReason,
-      ...(lostCopy ? { storagePath: null, storageRelpath: null } : {}),
     };
   });
 
   if (changed.length) {
     await updateMissingFlags(changed);
   }
-  if (lostCopies.length) {
-    await mapLimit(lostCopies, 4, async (id) => {
-      try {
-        await updateBook(id, { storagePath: null, storageRelpath: null });
-      } catch {
-        /* 清空副本记录失败不影响本次展示 */
-      }
-    });
-  }
   return updated;
-}
-
-/**
- * 为没有副本的记录补建副本（升级前导入、或副本被清掉的书）。
- * 原文件已不可读时保持引用模式，下次启动继续尝试。
- */
-export async function backfillBookCopies(
-  books: Book[],
-  onCopied: (id: string, storagePath: string) => void,
-): Promise<number> {
-  const pending = books.filter((book) => !book.storagePath && !book.missing);
-  if (!pending.length) return 0;
-  let done = 0;
-  await mapLimit(pending, COPY_CONCURRENCY, async (book) => {
-    try {
-      const copy = await createBookCopy(book.id, book.filePath, book.title);
-      await updateBook(book.id, { storagePath: copy.path, storageRelpath: copy.storageRelpath || null });
-      onCopied(book.id, copy.path);
-      done += 1;
-    } catch {
-      /* 单本失败不影响其它书；保持原文件引用 */
-    }
-  });
-  return done;
 }
 
 export async function setBookStatus(id: string, status: BookStatus): Promise<void> {

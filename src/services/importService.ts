@@ -75,8 +75,8 @@ async function importOne(path: string): Promise<ImportOutcome> {
     }
   }
 
-  let storagePath: string | null = null;
-  let storageRelpath: string | null = null;
+  let storagePath: string;
+  let storageRelpath: string | null;
   try {
     const copy = await createBookCopy(id, path, title);
     storagePath = copy.path;
@@ -85,7 +85,14 @@ async function importOne(path: string): Promise<ImportOutcome> {
       warning = withWarning(warning, `安装目录不可写，副本已保存到 ${copy.dir}`);
     }
   } catch (err) {
-    warning = withWarning(warning, `本地副本创建失败，将直接读取原文件：${asMessage(err)}`);
+    if (coverPath) {
+      try {
+        await invoke('cover_delete', { path: coverPath });
+      } catch {
+        /* 清理失败不掩盖主错误 */
+      }
+    }
+    return { path, status: 'failed', message: `无法写入安装目录书库，导入失败：${asMessage(err)}` };
   }
 
   const book: Book = {
