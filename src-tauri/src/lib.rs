@@ -85,6 +85,7 @@ pub fn run() {
             if let Ok(root) = app_paths::app_data_root(app.handle()) {
                 let _ = app_paths::ensure_dir(&root);
                 data_migration::finalize_library_remap(&root);
+                data_migration::repair_cover_paths(&root);
                 data_migration::reconcile_library_root(&root);
             }
             if let Err(err) = logging::init(app.handle()) {

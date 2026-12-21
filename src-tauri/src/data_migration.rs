@@ -417,6 +417,66 @@ fn resolve_existing_in_root(
     None
 }
 
+async fn repair_cover_paths_async(db_path: &Path, covers_dir: &Path) -> Result<usize, String> {
+    use sqlx::{Connection, SqliteConnection};
+    if !db_path.is_file() || !covers_dir.is_dir() {
+        return Ok(0);
+    }
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(db_path)
+        .create_if_missing(false);
+    let mut conn = SqliteConnection::connect_with(&options)
+        .await
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, cover_path FROM books WHERE cover_path IS NOT NULL AND TRIM(cover_path) <> ''",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .map_err(|e| e.to_string())?;
+    let mut changed = 0usize;
+    for (id, cover_path) in rows {
+        let source = PathBuf::from(&cover_path);
+        let Some(file_name) = source.file_name() else {
+            continue;
+        };
+        let candidate = covers_dir.join(file_name);
+        if !candidate.is_file() {
+            continue;
+        }
+        let candidate_text = candidate.to_string_lossy().into_owned();
+        if candidate_text == cover_path {
+            continue;
+        }
+        sqlx::query("UPDATE books SET cover_path = ? WHERE id = ?")
+            .bind(&candidate_text)
+            .bind(&id)
+            .execute(&mut conn)
+            .await
+            .map_err(|e| e.to_string())?;
+        changed += 1;
+    }
+    Ok(changed)
+}
+
+/// 数据根迁移后把数据库里遗留的旧封面绝对路径（如 `%APPDATA%\\com.readflow.app\\covers`）
+/// 按文件名重新定位到当前数据根 `covers/` 下，不访问当前数据目录之外的路径。
+pub fn repair_cover_paths(root: &Path) {
+    let db_path = root.join("readflow.db");
+    if !db_path.is_file() {
+        return;
+    }
+    let covers_dir = root.join("covers");
+    if !covers_dir.is_dir() {
+        return;
+    }
+    if let Err(err) =
+        tauri::async_runtime::block_on(repair_cover_paths_async(&db_path, &covers_dir))
+    {
+        eprintln!("封面路径修复失败（将在下次启动重试）: {err}");
+    }
+}
+
 async fn reconcile_library_root_async(
     db_path: &Path,
     library_root: &Path,
@@ -710,6 +770,67 @@ mod tests {
         assert!(err.contains("已有内容"));
         assert!(legacy.join("readflow.db").is_file());
         assert!(!dir.join("install").join(STAGING_SUBDIR).exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn repairs_cover_paths_into_current_covers_dir() {
+        let dir = temp_dir("covers");
+        let covers_dir = dir.join("data").join("covers");
+        fs::create_dir_all(&covers_dir).unwrap();
+        fs::write(covers_dir.join("book-a.png"), b"cover").unwrap();
+        let db_path = dir.join("readflow.db");
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&db_path)
+            .create_if_missing(true);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE books (id TEXT, cover_path TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO books (id, cover_path) VALUES (?, ?)")
+            .bind("a")
+            .bind(r"C:\Users\u\AppData\Roaming\com.readflow.app\covers\book-a.png")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO books (id, cover_path) VALUES (?, ?)")
+            .bind("b")
+            .bind(r"C:\Users\u\AppData\Roaming\com.readflow.app\covers\missing.png")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+
+        let changed = repair_cover_paths_async(&db_path, &covers_dir)
+            .await
+            .unwrap();
+        assert_eq!(changed, 1);
+        let options = sqlx::sqlite::SqliteConnectOptions::new().filename(&db_path);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+        let fixed: String = sqlx::query_scalar("SELECT cover_path FROM books WHERE id = 'a'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(fixed, covers_dir.join("book-a.png").to_string_lossy());
+        let untouched: String = sqlx::query_scalar("SELECT cover_path FROM books WHERE id = 'b'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(untouched.ends_with("missing.png"));
+        pool.close().await;
+        let again = repair_cover_paths_async(&db_path, &covers_dir)
+            .await
+            .unwrap();
+        assert_eq!(again, 0);
         let _ = fs::remove_dir_all(dir);
     }
 
