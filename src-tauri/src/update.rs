@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
 use std::process::Command;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
@@ -503,6 +504,77 @@ fn is_inside_dir(file: &Path, dir: &Path) -> bool {
     }
 }
 
+#[cfg(windows)]
+fn shell_execute_runas(file: &Path, params: Option<&str>) -> std::io::Result<()> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut std::ffi::c_void,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> *mut std::ffi::c_void;
+    }
+
+    fn wide(value: &OsStr) -> Vec<u16> {
+        value.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    let operation = wide(OsStr::new("runas"));
+    let file_w = wide(file.as_os_str());
+    let params_w = params.map(|value| wide(OsStr::new(value)));
+    // SW_SHOWNORMAL = 1
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            file_w.as_ptr(),
+            params_w
+                .as_ref()
+                .map_or(std::ptr::null(), |value| value.as_ptr()),
+            std::ptr::null(),
+            1,
+        )
+    };
+    // ShellExecuteW 返回值大于 32 才表示成功，否则是错误码。
+    if (result as isize) <= 32 {
+        Err(std::io::Error::from_raw_os_error(result as i32))
+    } else {
+        Ok(())
+    }
+}
+
+fn launch_installer(file: &Path, is_msi: bool) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        // 安装版默认按机器安装，需要管理员权限；CreateProcess 无法提升权限（os error 740），
+        // 必须通过 ShellExecuteW 的 runas 动作交由系统弹出 UAC。
+        if is_msi {
+            let params = format!("/i \"{}\"", file.to_string_lossy());
+            shell_execute_runas(Path::new("msiexec.exe"), Some(&params))
+        } else {
+            shell_execute_runas(file, None)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if is_msi {
+            Command::new("msiexec")
+                .arg("/i")
+                .arg(file)
+                .spawn()
+                .map(|_| ())
+        } else {
+            Command::new(file).spawn().map(|_| ())
+        }
+    }
+}
+
 /// 启动已下载到 `updates/` 的安装包；拒绝运行该目录之外的任何文件。
 #[tauri::command]
 pub fn update_open_installer(app: AppHandle, path: String) -> Result<(), AppError> {
@@ -515,22 +587,28 @@ pub fn update_open_installer(app: AppHandle, path: String) -> Result<(), AppErro
         ));
     }
     let lower = file.to_string_lossy().to_ascii_lowercase();
-    let mut command = if lower.ends_with(".exe") {
-        Command::new(&file)
+    let is_msi = if lower.ends_with(".exe") {
+        false
     } else if lower.ends_with(".msi") {
-        let mut command = Command::new("msiexec");
-        command.arg("/i").arg(&file);
-        command
+        true
     } else {
         return Err(AppError::new(
             "UPDATE_ASSET_INVALID",
             "只能运行 .exe 或 .msi 更新安装包",
         ));
     };
-    command.spawn().map_err(|err| {
-        AppError::new("UPDATE_LAUNCH_FAILED", "无法启动更新安装程序").with_detail(err.to_string())
-    })?;
-    Ok(())
+    launch_installer(&file, is_msi).map_err(|err| {
+        let hint = match err.raw_os_error() {
+            Some(1223) => "已取消管理员授权（UAC）",
+            Some(5) => "权限不足，请以管理员身份运行 ReadFlow 后重试",
+            _ => "请确认已允许管理员授权（UAC）；如仍失败，请手动打开 updates 目录中的安装包",
+        };
+        AppError::new(
+            "UPDATE_LAUNCH_FAILED",
+            format!("无法启动更新安装程序：{hint}"),
+        )
+        .with_detail(err.to_string())
+    })
 }
 
 #[cfg(test)]
