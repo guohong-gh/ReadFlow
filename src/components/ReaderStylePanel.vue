@@ -3,6 +3,7 @@ import { Maximize2, Minus, Plus, X } from 'lucide-vue-next';
 import { PDF_MAX_ZOOM, PDF_MIN_ZOOM } from '@/engines/pdf';
 import { MAX_FONT, MIN_FONT, type ReaderThemeOption } from '@/composables/useReaderAppearance';
 import type { Theme } from '@/stores/ui';
+import type { ReaderFlow } from '@/engines/reader';
 
 defineProps<{
   isPdf: boolean;
@@ -13,6 +14,8 @@ defineProps<{
   lineHeights: number[];
   themes: ReaderThemeOption[];
   theme: Theme;
+  showFlow?: boolean;
+  flowMode?: ReaderFlow;
 }>();
 
 const emit = defineEmits<{
@@ -22,6 +25,7 @@ const emit = defineEmits<{
   font: [delta: number];
   lineHeight: [value: number];
   theme: [value: Theme];
+  flow: [value: ReaderFlow];
 }>();
 </script>
 
@@ -49,6 +53,28 @@ const emit = defineEmits<{
         <Maximize2 :size="14" />
         适合宽度
       </button>
+    </section>
+
+    <section v-if="showFlow" class="reader-setting">
+      <div class="reader-setting-head"><span>翻页方式</span></div>
+      <div class="reader-choice-row">
+        <button
+          class="reader-choice"
+          :class="{ active: flowMode !== 'scroll' }"
+          type="button"
+          @click="emit('flow', 'paginated')"
+        >
+          分页
+        </button>
+        <button
+          class="reader-choice"
+          :class="{ active: flowMode === 'scroll' }"
+          type="button"
+          @click="emit('flow', 'scroll')"
+        >
+          连续滚动
+        </button>
+      </div>
     </section>
 
     <section v-if="!isPdf" class="reader-setting">

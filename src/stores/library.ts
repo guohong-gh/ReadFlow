@@ -6,9 +6,11 @@ import {
   backfillBookCopies,
   checkMissingFiles,
   loadLibrary,
+  purgeBookRecord,
   relocateBook,
-  removeBookRecord,
+  removeBookFromShelf,
   removeCategory,
+  restoreBookToShelf,
   setBookCategory,
   setBookFavorite,
   setBookStatus,
@@ -19,7 +21,7 @@ import { readSetting, writeSetting } from '@/services/settingsService';
 import { useUiStore } from '@/stores/ui';
 import { errorMessage as messageOf } from '@/utils/error';
 
-export type LibraryFilter = 'all' | 'unread' | 'reading' | 'finished' | 'favorite';
+export type LibraryFilter = 'all' | 'unread' | 'reading' | 'finished' | 'favorite' | 'missing';
 export type ViewMode = 'grid' | 'list';
 
 export const useLibraryStore = defineStore('library', () => {
@@ -37,9 +39,15 @@ export const useLibraryStore = defineStore('library', () => {
 
   const filteredBooks = computed(() => {
     const keyword = search.value.trim().toLowerCase();
-    return books.value.filter((book) => {
+    const visible = books.value.filter((book) => {
       if (filter.value === 'favorite' && !book.favorite) return false;
-      if (filter.value !== 'all' && filter.value !== 'favorite' && book.status !== filter.value) {
+      if (filter.value === 'missing' && !book.missing) return false;
+      if (
+        filter.value !== 'all' &&
+        filter.value !== 'favorite' &&
+        filter.value !== 'missing' &&
+        book.status !== filter.value
+      ) {
         return false;
       }
       if (!keyword) return true;
@@ -47,6 +55,15 @@ export const useLibraryStore = defineStore('library', () => {
         book.title.toLowerCase().includes(keyword) ||
         (book.author ?? '').toLowerCase().includes(keyword)
       );
+    });
+    // 最近读过/打开过的书始终排在最前；从未打开过的按导入时间倒序。
+    return visible.sort((a, b) => {
+      const aTime = a.lastOpenedAt ?? a.addedAt;
+      const bTime = b.lastOpenedAt ?? b.addedAt;
+      const byTime = bTime.localeCompare(aTime);
+      if (byTime !== 0) return byTime;
+      if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
+      return b.addedAt.localeCompare(a.addedAt);
     });
   });
 
@@ -116,9 +133,33 @@ export const useLibraryStore = defineStore('library', () => {
   async function importFiles(paths: string[]): Promise<ImportSummary> {
     const summary = await importPaths(paths);
     await load(true);
+    const removedItems = summary.items.filter(
+      (item) => item.status === 'removed-duplicate' && item.bookId,
+    );
+    if (removedItems.length) {
+      const names = removedItems.map((item) => `《${item.title ?? '未命名'}》`).join('、');
+      const restore = await ui.askConfirm({
+        title: '发现已从书架移除的书籍',
+        message: `${names} 仍在本机书库记录中（内容哈希唯一），阅读进度、标注、笔记与 AI 对话均已保留。是否恢复到书架？\n如需作为新书重新导入，请先到 设置 → 已移除的书籍 彻底删除对应记录。`,
+        confirmText: '恢复到书架',
+      });
+      if (restore) {
+        for (const item of removedItems) {
+          try {
+            if (item.bookId) await restoreBookToShelf(item.bookId);
+          } catch {
+            /* 单本恢复失败不影响其他 */
+          }
+        }
+        await load(true);
+        ui.toast(`已恢复 ${removedItems.length} 本书到书架`, 'success');
+      }
+    }
+
     const parts: string[] = [];
     if (summary.imported) parts.push(`导入 ${summary.imported} 本`);
     if (summary.duplicates) parts.push(`跳过重复 ${summary.duplicates} 本`);
+    if (summary.removedDuplicates) parts.push(`已移除书籍 ${summary.removedDuplicates} 本`);
     if (summary.failed) parts.push(`失败 ${summary.failed} 本`);
     const message = parts.join('，') || '没有可导入的文件';
     ui.toast(message, summary.failed ? 'error' : 'success');
@@ -172,9 +213,23 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   async function remove(book: Book) {
-    await removeBookRecord(book.id);
+    // 从书架移除只打 removed_at，不删除副本、进度、标注、对话或笔记。
+    await removeBookFromShelf(book.id);
     books.value = books.value.filter((item) => item.id !== book.id);
     if (ui.detailBookId === book.id) ui.closeDetail();
+  }
+
+  async function restore(book: Book) {
+    const restored = await restoreBookToShelf(book.id);
+    await load(true);
+    return restored;
+  }
+
+  async function purge(book: Book) {
+    const pending = await purgeBookRecord(book);
+    books.value = books.value.filter((item) => item.id !== book.id);
+    if (ui.detailBookId === book.id) ui.closeDetail();
+    return pending;
   }
 
   async function createCategory(name: string): Promise<Category | null> {
@@ -267,6 +322,8 @@ export const useLibraryStore = defineStore('library', () => {
     assignCategory,
     relocate,
     remove,
+    restore,
+    purge,
     createCategory,
     renameCategory,
     deleteCategory,

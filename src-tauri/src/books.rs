@@ -7,7 +7,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use crate::error::AppError;
 
@@ -278,11 +278,10 @@ pub fn file_stat(path: String) -> FileStat {
 }
 
 fn covers_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
-    let dir = app
-        .path()
-        .app_data_dir()
+    let dir = crate::app_paths::app_data_root(app)
         .map_err(|e| {
-            AppError::new("PATH_ERROR", "无法定位应用数据目录").with_detail(e.to_string())
+            AppError::new("PATH_ERROR", "无法定位应用数据目录")
+                .with_detail(e.detail.unwrap_or(e.message))
         })?
         .join("covers");
     fs::create_dir_all(&dir)?;

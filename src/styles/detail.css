@@ -144,16 +144,6 @@
   margin: 8px 0;
 }
 
-.path-field-row {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-}
-
-.path-field-row .field-label {
-  width: auto;
-}
-
 .field-row .field-label {
   width: 64px;
   flex-shrink: 0;
@@ -181,10 +171,88 @@
   word-break: break-all;
 }
 
-.path-value {
+.storage-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+
+.storage-current {
+  padding: 10px 12px 12px;
+}
+
+.storage-current-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.storage-current-label {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.storage-badge {
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-tertiary);
+}
+
+.storage-path {
   font-family: "Cascadia Code", Consolas, monospace;
   font-size: 10.5px;
   line-height: 1.6;
+  color: var(--text);
+  word-break: break-all;
+  user-select: text;
+}
+
+.storage-path.small {
+  color: var(--text-secondary);
+}
+
+.storage-caption {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+
+.storage-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.storage-source {
+  border-top: 1px solid var(--border);
+  padding: 8px 12px 10px;
+  background: var(--surface);
+}
+
+.storage-source summary {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.storage-source summary:hover {
+  color: var(--text);
+}
+
+.storage-source-note {
+  margin: 6px 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
 }
 
 .field-actions {

@@ -129,8 +129,11 @@ onBeforeUnmount(() => {
       <button class="menu-item" type="button" @click="run(() => actions.relocate(props.book))">
         <MapPin :size="16" /><span>重新定位文件</span>
       </button>
-      <button class="menu-item danger" type="button" @click="run(() => actions.remove(props.book))">
-        <Trash2 :size="16" /><span>移除书架记录</span>
+      <button class="menu-item" type="button" @click="run(() => actions.remove(props.book))">
+        <Trash2 :size="16" /><span>从书架移除</span>
+      </button>
+      <button class="menu-item danger" type="button" @click="run(() => actions.purge(props.book))">
+        <Trash2 :size="16" /><span>彻底删除…</span>
       </button>
     </div>
   </Teleport>

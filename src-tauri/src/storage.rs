@@ -2,10 +2,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, State};
 
+use crate::app_paths::{app_data_root, install_dir};
 use crate::books::sanitize_id;
 use crate::error::AppError;
+use crate::library::{self, LibraryState};
 
 /// 副本统一放在 `<根目录>/books` 下。
 const BOOKS_SUBDIR: &str = "books";
@@ -22,10 +24,12 @@ const PART_SUFFIX: &str = ".part";
 pub struct CopyInfo {
     pub path: String,
     pub dir: String,
-    /// "install" 安装目录 / "appdata" 数据目录 / "custom" 环境变量指定
+    /// "library" 书库根 / "custom" 环境变量指定 / "appdata" 旧数据目录回退
     pub location: String,
     /// 安装目录不可写时为 true，界面需要提示用户
     pub fell_back: bool,
+    /// 相对当前书库根的路径（写回 books.storage_relpath）
+    pub storage_relpath: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -46,23 +50,7 @@ struct BooksDir {
 
 /// 程序所在目录。`cargo run` / `tauri dev` 时程序位于 `target/<profile>`，
 /// 此时上溯到仓库根，避免把书复制进构建产物（`cargo clean` 会连副本一起删掉）。
-fn install_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?.to_path_buf();
-    let profile = dir.file_name().and_then(|name| name.to_str());
-    let in_target = matches!(profile, Some("debug") | Some("release"))
-        && dir
-            .parent()
-            .and_then(Path::file_name)
-            .and_then(|name| name.to_str())
-            == Some("target");
-    if in_target {
-        let crate_dir = dir.parent()?.parent()?;
-        return Some(crate_dir.parent().unwrap_or(crate_dir).to_path_buf());
-    }
-    Some(dir)
-}
-
+/// 具体实现见 `crate::app_paths::install_dir`。
 fn probe_writable(dir: &Path) -> bool {
     if fs::create_dir_all(dir).is_err() {
         return false;
@@ -78,16 +66,10 @@ fn probe_writable(dir: &Path) -> bool {
 }
 
 fn app_books_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
-    Ok(app
-        .path()
-        .app_data_dir()
-        .map_err(|err| {
-            AppError::new("PATH_ERROR", "无法定位应用数据目录").with_detail(err.to_string())
-        })?
-        .join(BOOKS_SUBDIR))
+    Ok(app_data_root(app)?.join(BOOKS_SUBDIR))
 }
 
-fn resolve_books_dir(app: &AppHandle) -> Result<BooksDir, AppError> {
+fn resolve_books_dir(app: &AppHandle, state: &LibraryState) -> Result<BooksDir, AppError> {
     if let Ok(raw) = std::env::var(DIR_ENV) {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
@@ -107,30 +89,19 @@ fn resolve_books_dir(app: &AppHandle) -> Result<BooksDir, AppError> {
         }
     }
 
-    // 首选软件安装目录：绿色版旁边、安装版装在哪就跟着装在哪。
-    if let Some(base) = install_dir() {
-        let dir = base.join(BOOKS_SUBDIR);
-        if probe_writable(&dir) {
-            return Ok(BooksDir {
-                dir,
-                location: "install",
-                fell_back: false,
-            });
-        }
-    }
-
-    // 安装目录不可写（例如 Program Files 下没有写权限）时回退到用户数据目录。
-    let dir = app_books_dir(app)?;
+    // 书库位置唯一来源：library.json（经 library::ensure_session_lock 解析并持会话根锁）。
+    let dir = library::ensure_session_lock(app, state)?;
     if !probe_writable(&dir) {
         return Err(AppError::new(
             "BOOKS_DIR_UNAVAILABLE",
-            "安装目录与用户数据目录都无法写入，无法保存书籍副本",
-        ));
+            "书库目录无法写入，无法保存书籍副本",
+        )
+        .with_detail(dir.to_string_lossy().to_string()));
     }
     Ok(BooksDir {
         dir,
-        location: "appdata",
-        fell_back: true,
+        location: "library",
+        fell_back: false,
     })
 }
 
@@ -228,11 +199,16 @@ fn copy_blocking(
         fs::rename(&temp, &target)?;
     }
 
+    let relpath = target
+        .strip_prefix(&books.dir)
+        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
     Ok(CopyInfo {
         path: target.to_string_lossy().to_string(),
         dir: books.dir.to_string_lossy().to_string(),
         location: books.location.to_string(),
         fell_back: books.fell_back,
+        storage_relpath: relpath,
     })
 }
 
@@ -243,6 +219,9 @@ fn candidate_roots(app: &AppHandle) -> Vec<PathBuf> {
         if !trimmed.is_empty() {
             roots.push(PathBuf::from(trimmed).join(BOOKS_SUBDIR));
         }
+    }
+    if let Ok(root) = library::current_library_root(app) {
+        roots.push(root);
     }
     if let Some(base) = install_dir() {
         roots.push(base.join(BOOKS_SUBDIR));
@@ -256,12 +235,13 @@ fn candidate_roots(app: &AppHandle) -> Vec<PathBuf> {
 #[tauri::command]
 pub async fn book_copy(
     app: AppHandle,
+    state: State<'_, LibraryState>,
     book_id: String,
     source_path: String,
     title: String,
 ) -> Result<CopyInfo, AppError> {
     let id = sanitize_id(&book_id)?.to_string();
-    let books = resolve_books_dir(&app)?;
+    let books = resolve_books_dir(&app, &state)?;
     // 大文件复制放到阻塞线程池，避免卡住界面。
     tauri::async_runtime::spawn_blocking(move || {
         copy_blocking(books, id, PathBuf::from(source_path), title)
@@ -271,11 +251,16 @@ pub async fn book_copy(
 }
 
 #[tauri::command]
-pub fn book_copy_delete(app: AppHandle, path: String) -> Result<(), AppError> {
+pub fn book_copy_delete(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+    path: String,
+) -> Result<(), AppError> {
     let target = PathBuf::from(&path);
     if !target.exists() {
         return Ok(());
     }
+    let _ = library::ensure_session_lock(&app, &state)?;
     let canonical = target
         .canonicalize()
         .map_err(|_| AppError::new("FILE_MISSING", "副本文件不存在"))?;
@@ -292,8 +277,11 @@ pub fn book_copy_delete(app: AppHandle, path: String) -> Result<(), AppError> {
 }
 
 #[tauri::command]
-pub fn book_dir_info(app: AppHandle) -> Result<BooksDirInfo, AppError> {
-    let books = resolve_books_dir(&app)?;
+pub fn book_dir_info(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+) -> Result<BooksDirInfo, AppError> {
+    let books = resolve_books_dir(&app, &state)?;
     Ok(BooksDirInfo {
         dir: books.dir.to_string_lossy().to_string(),
         location: books.location.to_string(),

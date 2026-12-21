@@ -1,10 +1,13 @@
 mod ai;
+mod app_paths;
 mod backup;
 mod books;
 mod db;
 mod db_ops;
 mod download;
 mod error;
+mod library;
+mod locks;
 mod logging;
 mod secrets;
 mod storage;
@@ -15,56 +18,77 @@ mod update;
 use tauri::Manager;
 use tauri_plugin_sql::{Migration, MigrationKind};
 
+fn sqlite_migrations() -> Vec<Migration> {
+    vec![
+        Migration {
+            version: 1,
+            description: "initial schema",
+            sql: db::INIT_SCHEMA,
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 2,
+            description: "drop unused reading sessions",
+            sql: "DROP TABLE IF EXISTS reading_sessions;",
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 3,
+            description: "add books storage path for local copies",
+            sql: "ALTER TABLE books ADD COLUMN storage_path TEXT;",
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 4,
+            description: "add locate history table",
+            sql: db::LOCATE_HISTORY_SCHEMA,
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 5,
+            description: "library relpath, removed_at and pending_purges",
+            sql: db::MIGRATION_V5,
+            kind: MigrationKind::Up,
+        },
+    ]
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let mut sql_builder = tauri_plugin_sql::Builder::default()
+        .add_migrations("sqlite:readflow.db", sqlite_migrations());
+    // 测试/隔离运行覆盖数据根时，数据库 URL 为绝对路径；为它注册同一组迁移。
+    if let Some(url) = app_paths::custom_db_url() {
+        sql_builder = sql_builder.add_migrations(&url, sqlite_migrations());
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .setup(|app| {
+            if let Ok(root) = app_paths::app_data_root(app.handle()) {
+                let _ = app_paths::ensure_dir(&root);
+            }
             if let Err(err) = logging::init(app.handle()) {
                 eprintln!("日志初始化失败: {err}");
             }
             backup::apply_pending_restore(app.handle());
             app.manage(ai::AiState::default());
             app.manage(download::DownloadState::default());
+            app.manage(library::LibraryState::default());
             Ok(())
         })
-        .plugin(
-            tauri_plugin_sql::Builder::default()
-                .add_migrations(
-                    "sqlite:readflow.db",
-                    vec![
-                        Migration {
-                            version: 1,
-                            description: "initial schema",
-                            sql: db::INIT_SCHEMA,
-                            kind: MigrationKind::Up,
-                        },
-                        Migration {
-                            version: 2,
-                            description: "drop unused reading sessions",
-                            sql: "DROP TABLE IF EXISTS reading_sessions;",
-                            kind: MigrationKind::Up,
-                        },
-                        Migration {
-                            version: 3,
-                            description: "add books storage path for local copies",
-                            sql: "ALTER TABLE books ADD COLUMN storage_path TEXT;",
-                            kind: MigrationKind::Up,
-                        },
-                        Migration {
-                            version: 4,
-                            description: "add locate history table",
-                            sql: db::LOCATE_HISTORY_SCHEMA,
-                            kind: MigrationKind::Up,
-                        },
-                    ],
-                )
-                .build(),
-        )
+        .plugin(sql_builder.build())
         .invoke_handler(tauri::generate_handler![
+            app_paths::app_paths_info_cmd,
+            library::app_paths_info,
+            library::library_info,
+            library::library_change_root,
+            library::library_migration_resume,
+            library::library_migration_rollback,
+            library::library_migration_cleanup_old,
+            library::library_repair_paths,
             books::book_inspect,
             books::book_read_file,
             books::book_read_range,
@@ -84,6 +108,9 @@ pub fn run() {
             storage::book_copy_delete,
             storage::book_dir_info,
             db_ops::delete_book_record,
+            db_ops::purge_book_record,
+            db_ops::list_pending_purges,
+            db_ops::retry_pending_purges,
             backup::backup_stage_path,
             backup::backup_finalize,
             backup::backup_validate,

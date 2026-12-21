@@ -9,6 +9,8 @@ export interface ToastItem {
   id: number;
   message: string;
   type: ToastType;
+  actionLabel?: string;
+  action?: () => void | Promise<void>;
 }
 
 export interface ConfirmOptions {
@@ -45,12 +47,23 @@ export const useUiStore = defineStore('ui', () => {
     await writeSetting('theme', value);
   }
 
-  function toast(message: string, type: ToastType = 'info') {
+  function toast(
+    message: string,
+    type: ToastType = 'info',
+    options?: { actionLabel?: string; action?: () => void | Promise<void>; duration?: number },
+  ) {
     const id = ++toastSeq;
-    toasts.value.push({ id, message, type });
+    toasts.value.push({
+      id,
+      message,
+      type,
+      actionLabel: options?.actionLabel,
+      action: options?.action,
+    });
+    const duration = options?.duration ?? (options?.action ? 5000 : type === 'error' ? 3600 : 2400);
     window.setTimeout(() => {
       toasts.value = toasts.value.filter((item) => item.id !== id);
-    }, type === 'error' ? 3600 : 2400);
+    }, duration);
   }
 
   function dismissToast(id: number) {

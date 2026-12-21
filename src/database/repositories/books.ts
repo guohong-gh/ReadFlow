@@ -9,6 +9,8 @@ interface BookRow {
   format: BookFormat;
   filePath: string;
   storagePath: string | null;
+  storageRelpath: string | null;
+  removedAt?: string | null;
   fileSize: number;
   fileMtime: number | null;
   contentHash: string | null;
@@ -23,8 +25,11 @@ interface BookRow {
 }
 
 function mapBook(row: BookRow): Book {
+  // 旧数据兜底：从未打开过的书不应显示为“在读”。
+  const status = row.status === 'reading' && !row.lastOpenedAt ? 'unread' : row.status;
   return {
     ...row,
+    status,
     fileMtime: row.fileMtime ?? 0,
     favorite: row.favorite === 1,
     missing: row.missing === 1,
@@ -33,6 +38,8 @@ function mapBook(row: BookRow): Book {
 
 const SELECT_BOOK = `
 SELECT id, title, author, format, file_path AS filePath, storage_path AS storagePath,
+       storage_relpath AS storageRelpath,
+       removed_at AS removedAt,
        file_size AS fileSize,
        file_mtime AS fileMtime, content_hash AS contentHash, cover_path AS coverPath,
        category_id AS categoryId, status, favorite, missing,
@@ -42,7 +49,15 @@ FROM books`;
 export async function listBooks(): Promise<Book[]> {
   const db = await getDb();
   const rows = await db.select<BookRow[]>(
-    `${SELECT_BOOK} ORDER BY favorite DESC, COALESCE(last_opened_at, added_at) DESC`,
+    `${SELECT_BOOK} WHERE removed_at IS NULL ORDER BY favorite DESC, COALESCE(last_opened_at, added_at) DESC`,
+  );
+  return rows.map(mapBook);
+}
+
+export async function listRemovedBooks(): Promise<Book[]> {
+  const db = await getDb();
+  const rows = await db.select<BookRow[]>(
+    `${SELECT_BOOK} WHERE removed_at IS NOT NULL ORDER BY removed_at DESC`,
   );
   return rows.map(mapBook);
 }
@@ -63,9 +78,9 @@ export async function findByHash(hash: string): Promise<Book | null> {
 export async function insertBook(book: Book): Promise<void> {
   const db = await getDb();
   await db.execute(
-    `INSERT INTO books (id, title, author, format, file_path, storage_path, file_size, file_mtime, content_hash,
+    `INSERT INTO books (id, title, author, format, file_path, storage_path, storage_relpath, file_size, file_mtime, content_hash,
        cover_path, category_id, status, favorite, missing, last_opened_at, added_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       book.id,
       book.title,
@@ -73,6 +88,7 @@ export async function insertBook(book: Book): Promise<void> {
       book.format,
       book.filePath,
       book.storagePath,
+      book.storageRelpath ?? null,
       book.fileSize,
       book.fileMtime,
       book.contentHash,
@@ -99,6 +115,8 @@ type BookPatch = Partial<
     | 'missing'
     | 'filePath'
     | 'storagePath'
+    | 'storageRelpath'
+    | 'removedAt'
     | 'fileSize'
     | 'fileMtime'
     | 'contentHash'
@@ -117,6 +135,8 @@ const COLUMN_MAP: Record<string, string> = {
   missing: 'missing',
   filePath: 'file_path',
   storagePath: 'storage_path',
+  storageRelpath: 'storage_relpath',
+  removedAt: 'removed_at',
   fileSize: 'file_size',
   fileMtime: 'file_mtime',
   contentHash: 'content_hash',
@@ -156,6 +176,29 @@ export async function updateMissingFlags(flags: Array<{ id: string; missing: boo
       ]);
     }
   }
+}
+
+export interface BookDeletionImpact {
+  annotations: number;
+  conversations: number;
+  notes: number;
+}
+
+export async function getBookDeletionImpact(bookId: string): Promise<BookDeletionImpact> {
+  const db = await getDb();
+  const count = async (table: string) => {
+    const rows = await db.select<Array<{ n: number }>>(
+      `SELECT COUNT(*) AS n FROM ${table} WHERE book_id = ?`,
+      [bookId],
+    );
+    return Number(rows[0]?.n ?? 0);
+  };
+  const [annotations, conversations, notes] = await Promise.all([
+    count('annotations'),
+    count('ai_conversations'),
+    count('notes'),
+  ]);
+  return { annotations, conversations, notes };
 }
 
 export async function deleteBookRecord(id: string, bookTitle: string): Promise<void> {

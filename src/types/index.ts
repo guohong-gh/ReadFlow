@@ -7,8 +7,14 @@ export interface Book {
   author: string | null;
   format: BookFormat;
   filePath: string;
-  /** 导入时复制到 books 目录的本地副本；为空表示仍按原文件读取 */
+  /** 导入时复制到书库的本地副本；为空表示仍按原文件读取 */
   storagePath: string | null;
+  /** 相对当前书库根的路径（便携移动/迁移后用于修复 storagePath） */
+  storageRelpath?: string | null;
+  /** 从书架移除的时间；存在时不在书架/搜索/统计中出现 */
+  removedAt?: string | null;
+  /** 缺失原因说明（仅运行时派生，不落库） */
+  missingReason?: string | null;
   fileSize: number;
   fileMtime: number;
   contentHash: string | null;
@@ -44,7 +50,7 @@ export interface FileStat {
   mtime: number;
 }
 
-export type ImportStatus = 'imported' | 'duplicate' | 'failed';
+export type ImportStatus = 'imported' | 'duplicate' | 'removed-duplicate' | 'failed';
 
 export interface ImportOutcome {
   path: string;
@@ -58,6 +64,7 @@ export interface ImportOutcome {
 export interface ImportSummary {
   imported: number;
   duplicates: number;
+  removedDuplicates?: number;
   failed: number;
   items: ImportOutcome[];
 }

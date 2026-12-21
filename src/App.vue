@@ -6,6 +6,12 @@ import type { UnlistenFn } from '@tauri-apps/api/event';
 import { Upload } from 'lucide-vue-next';
 import { useLibraryStore } from '@/stores/library';
 import { useUiStore } from '@/stores/ui';
+import {
+  getLibraryInfo,
+  resumeLibraryMigration,
+  rollbackLibraryMigration,
+} from '@/services/libraryLocationService';
+import { errorMessage } from '@/utils/error';
 import AppSidebar from '@/components/AppSidebar.vue';
 import AppTopbar from '@/components/AppTopbar.vue';
 import BookDetailDrawer from '@/components/BookDetailDrawer.vue';
@@ -17,6 +23,87 @@ const ui = useUiStore();
 const router = useRouter();
 const route = useRoute();
 const immersive = computed(() => route.meta.immersive === true);
+
+function migrationProgressText(log: NonNullable<Awaited<ReturnType<typeof getLibraryInfo>>['migration']>): string {
+  const items = log.items;
+  const done = items.filter((item) =>
+    ['committed', 'adopted', 'conflict', 'oldDeleted'].includes(item.state),
+  ).length;
+  return `${done}/${items.length}`;
+}
+
+async function handlePendingMigration() {
+  try {
+    const info = await getLibraryInfo();
+    const log = info.migration;
+    if (!log) return;
+    if (log.state === 'running') {
+      const proceed = await ui.askConfirm({
+        title: '书库迁移未完成',
+        message: `上次迁移到新书库尚未完成（${migrationProgressText(log)}）。继续会从断点补齐未完成项，不删除旧副本；如旧副本缺失或磁盘不足会停止并给出说明。`,
+        confirmText: '继续完成',
+        cancelText: '稍后决定',
+      });
+      if (proceed) {
+        try {
+          const summary = await resumeLibraryMigration();
+          ui.toast(
+            summary.state === 'completed_pending_cleanup'
+              ? '迁移已完成，旧副本保留 7 天'
+              : `迁移尚未完成：失败 ${summary.failed}，冲突 ${summary.conflicts}`,
+            summary.state === 'completed_pending_cleanup' ? 'success' : 'error',
+          );
+          await library.refresh();
+        } catch (err) {
+          ui.toast(`继续迁移失败：${errorMessage(err)}`, 'error');
+        }
+        return;
+      }
+      const rollback = await ui.askConfirm({
+        title: '是否回滚迁移',
+        message:
+          '回滚会恢复迁移前的书籍路径并清理本次迁移生成的新副本；若旧副本缺失会拒绝自动恢复并列出缺失文件。取消可前往设置查看详情。',
+        confirmText: '回滚迁移',
+        cancelText: '查看详情',
+        danger: true,
+      });
+      if (rollback) {
+        try {
+          await rollbackLibraryMigration();
+          ui.toast('已回滚到迁移前的书库位置', 'success');
+          await library.refresh();
+        } catch (err) {
+          ui.toast(`回滚失败：${errorMessage(err)}`, 'error');
+        }
+      } else {
+        void router.push('/settings');
+      }
+      return;
+    }
+    if (log.state === 'rollback_required') {
+      const rollback = await ui.askConfirm({
+        title: '书库迁移异常',
+        message: '上次迁移未能安全完成，需要回滚或人工处理。是否立即回滚迁移？',
+        confirmText: '回滚迁移',
+        cancelText: '查看详情',
+        danger: true,
+      });
+      if (rollback) {
+        try {
+          await rollbackLibraryMigration();
+          ui.toast('已回滚到迁移前的书库位置', 'success');
+          await library.refresh();
+        } catch (err) {
+          ui.toast(`回滚失败：${errorMessage(err)}`, 'error');
+        }
+      } else {
+        void router.push('/settings');
+      }
+    }
+  } catch {
+    /* 迁移状态检查失败不影响正常使用 */
+  }
+}
 
 const dragging = ref(false);
 let unlisten: UnlistenFn | null = null;
@@ -33,6 +120,7 @@ function importable(paths: string[]): string[] {
 onMounted(async () => {
   await ui.initTheme();
   await library.init();
+  await handlePendingMigration();
 
   try {
     unlisten = await getCurrentWebview().onDragDropEvent(async (event) => {

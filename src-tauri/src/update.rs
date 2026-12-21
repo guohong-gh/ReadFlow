@@ -14,7 +14,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
 use crate::error::AppError;
 
@@ -379,13 +379,7 @@ pub async fn update_check(repo: String, current_version: String) -> Result<Updat
 }
 
 fn updates_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| {
-            AppError::new("UPDATE_DIR_FAILED", "无法定位更新下载目录").with_detail(err.to_string())
-        })?
-        .join("updates");
+    let dir = crate::app_paths::app_data_root(app)?.join("updates");
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }

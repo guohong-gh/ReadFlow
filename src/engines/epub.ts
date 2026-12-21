@@ -8,7 +8,7 @@ import type {
   ReaderStyle,
   ReaderTocItem,
 } from '@/types';
-import type { OpenEpubOptions, LocateHit, LocateOptions, ReaderEngine } from '@/engines/reader';
+import type { OpenEpubOptions, LocateHit, LocateOptions, ReaderEngine, ReaderFlow } from '@/engines/reader';
 import {
   createTextIndex,
   excerptAround,
@@ -249,8 +249,20 @@ class EpubReader implements ReaderEngine {
   private readonly selectionListeners = new Set<(selection: ReaderSelection | null) => void>();
   private readonly annotationListeners = new Set<(id: string) => void>();
   private readonly annotationHoverListeners = new Set<(hover: ReaderAnnotationHover | null) => void>();
-  private readonly onRelocated = (raw: Location) => this.emit(raw);
+  private readonly onRelocated = (raw: Location) => {
+    if (this.suppressRelocate) return;
+    this.emit(raw);
+  };
   private readonly onSelected = (cfiRange: string, contents: unknown) => this.emitSelection(cfiRange, contents);
+  private readonly onHostWheel = (event: WheelEvent) => this.handleWheel(event, false);
+  private readonly hostContainer: HTMLElement;
+  private flowMode: ReaderFlow;
+  /** 重排/缩放期间屏蔽中间 relocated，防止把临时位置当成进度写入。 */
+  private suppressRelocate = false;
+  private relayoutToken = 0;
+  private lastResizeWidth = 0;
+  private lastResizeHeight = 0;
+  private lastWheelAt = 0;
   private readonly applied = new Map<string, { anchor: string; element?: SVGElement }>();
   private destroyed = false;
   private locationsReady = false;
@@ -271,14 +283,106 @@ class EpubReader implements ReaderEngine {
   private readonly cachedSectionTexts = new Map<string, string>();
   private cacheLoaded = false;
 
-  constructor(book: EpubBook, rendition: Rendition, toc: ReaderTocItem[], style: ReaderStyle, cacheKey: string | null = null) {
+  constructor(
+    book: EpubBook,
+    rendition: Rendition,
+    toc: ReaderTocItem[],
+    style: ReaderStyle,
+    cacheKey: string | null,
+    container: HTMLElement,
+    flow: ReaderFlow,
+  ) {
     this.book = book;
     this.rendition = rendition;
     this.toc = toc;
     this.style = style;
     this.cacheKey = cacheKey;
+    this.hostContainer = container;
+    this.flowMode = flow;
     this.rendition.on('relocated', this.onRelocated);
     this.rendition.on('selected', this.onSelected);
+    this.hostContainer.addEventListener('wheel', this.onHostWheel, { passive: false });
+  }
+
+  private currentCfi(): string | null {
+    try {
+      const current = this.rendition.currentLocation() as unknown as Location;
+      return current?.start?.cfi ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private scroller(): HTMLElement | null {
+    const manager = (this.rendition as unknown as { manager?: { container?: HTMLElement } }).manager;
+    return manager?.container ?? null;
+  }
+
+  /** 重排后回到原 CFI；期间屏蔽 relocated，恢复完成才向外部报告位置。 */
+  private restoreWithCfi(cfi: string | null): void {
+    const token = ++this.relayoutToken;
+    this.suppressRelocate = true;
+    if (!cfi) {
+      window.setTimeout(() => {
+        if (this.destroyed || token !== this.relayoutToken) return;
+        this.suppressRelocate = false;
+        this.reportCurrent();
+      }, 60);
+      return;
+    }
+    void (async () => {
+      await delay(40);
+      if (this.destroyed || token !== this.relayoutToken) return;
+      try {
+        await this.rendition.display(cfi);
+      } catch {
+        /* CFI 失效时保留当前重排结果 */
+      }
+      if (this.destroyed || token !== this.relayoutToken) return;
+      this.suppressRelocate = false;
+      this.reportCurrent();
+    })();
+  }
+
+  private cancelRelayout(): void {
+    this.relayoutToken += 1;
+    this.suppressRelocate = false;
+  }
+
+  /** iframe 内滚轮不会冒泡到宿主，交给引擎统一处理翻页或滚动。 */
+  forwardWheel(event: WheelEvent): void {
+    this.handleWheel(event, true);
+  }
+
+  private handleWheel(event: WheelEvent, fromFrame: boolean): void {
+    if (this.destroyed || event.ctrlKey) return;
+    const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+    if (!Number.isFinite(delta) || Math.abs(delta) < 1) return;
+    if (this.flowMode === 'scroll') {
+      const scroller = this.scroller();
+      if (!scroller) return;
+      if (fromFrame) {
+        event.preventDefault();
+        scroller.scrollTop += delta;
+      }
+      const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+      const atTop = scroller.scrollTop <= 2;
+      if ((delta > 0 && atBottom) || (delta < 0 && atTop)) {
+        const now = performance.now();
+        if (now - this.lastWheelAt < 500) return;
+        this.lastWheelAt = now;
+        if (delta > 0) void this.next();
+        else void this.prev();
+      }
+      return;
+    }
+    event.preventDefault();
+    if (Math.abs(delta) < 4) return;
+    const now = performance.now();
+    if (now - this.lastWheelAt < 260) return;
+    this.lastWheelAt = now;
+    if (delta > 0) void this.next();
+    else void this.prev();
   }
 
   private chapterFor(href: string): ReaderTocItem | null {
@@ -882,32 +986,76 @@ class EpubReader implements ReaderEngine {
   }
 
   async display(target?: string): Promise<void> {
+    this.cancelRelayout();
     this.notifySelection(null);
     await this.rendition.display(target);
     this.reportCurrent();
   }
 
+  private scrollByViewport(direction: 1 | -1): boolean {
+    const scroller = this.scroller();
+    if (!scroller) return false;
+    const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const step = Math.max(120, scroller.clientHeight * 0.86);
+    if (direction > 0) {
+      if (scroller.scrollTop >= max - 2) return false;
+      scroller.scrollTop = Math.min(max, scroller.scrollTop + step);
+    } else {
+      if (scroller.scrollTop <= 2) return false;
+      scroller.scrollTop = Math.max(0, scroller.scrollTop - step);
+    }
+    return true;
+  }
+
   async next(): Promise<void> {
+    if (this.flowMode === 'scroll' && this.scrollByViewport(1)) {
+      this.reportCurrent();
+      return;
+    }
+    this.cancelRelayout();
     await this.rendition.next();
     this.reportCurrent();
   }
 
   async prev(): Promise<void> {
+    if (this.flowMode === 'scroll' && this.scrollByViewport(-1)) {
+      this.reportCurrent();
+      return;
+    }
+    this.cancelRelayout();
     await this.rendition.prev();
     this.reportCurrent();
   }
 
   resize(width: number, height: number): void {
     if (this.destroyed || width < 10 || height < 10) return;
+    if (width === this.lastResizeWidth && height === this.lastResizeHeight) return;
+    this.lastResizeWidth = width;
+    this.lastResizeHeight = height;
+    const cfi = this.currentCfi();
+    this.suppressRelocate = true;
     this.rendition.resize(width, height);
+    this.restoreWithCfi(cfi);
+  }
+
+  setFlow(flow: ReaderFlow): void {
+    if (this.destroyed || flow === this.flowMode) return;
+    const cfi = this.currentCfi();
+    this.flowMode = flow;
+    this.suppressRelocate = true;
+    this.rendition.flow(flow === 'scroll' ? 'scrolled-doc' : 'paginated');
+    this.restoreWithCfi(cfi);
   }
 
   applyStyle(style: ReaderStyle): void {
+    const cfi = this.currentCfi();
     this.style = style;
+    this.suppressRelocate = true;
     applyTheme(this.rendition, style);
     for (const annotation of this.currentAnnotations) {
       this.styleMark(this.applied.get(annotation.id)?.element, annotation);
     }
+    this.restoreWithCfi(cfi);
   }
 
   onLocation(callback: (location: ReaderLocation) => void): () => void {
@@ -928,6 +1076,8 @@ class EpubReader implements ReaderEngine {
   async destroy(): Promise<void> {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.relayoutToken += 1;
+    this.hostContainer.removeEventListener('wheel', this.onHostWheel);
     this.clearFlash();
     this.sectionTexts.clear();
     this.bookText = null;
@@ -963,6 +1113,7 @@ export async function openEpub(options: OpenEpubOptions): Promise<{
   render: () => Promise<void>;
 }> {
   const { data, container, style, initialLocator } = options;
+  const flow: ReaderFlow = options.flow === 'scroll' ? 'scroll' : 'paginated';
   const book = ePub(data);
   await book.ready;
   const navigation = await book.loaded.navigation;
@@ -984,7 +1135,7 @@ export async function openEpub(options: OpenEpubOptions): Promise<{
   const rendition = book.renderTo(container, {
     width: '100%',
     height: '100%',
-    flow: 'paginated',
+    flow: flow === 'scroll' ? 'scrolled-doc' : 'paginated',
     spread: 'none',
     manager: 'default',
     // WebView2 对 about:srcdoc 更敏感；blobUrl 可避免首次渲染的 sandbox 报错。
@@ -993,12 +1144,13 @@ export async function openEpub(options: OpenEpubOptions): Promise<{
   } as Parameters<typeof book.renderTo>[1]);
 
   applyTheme(rendition, style);
-  const engine = new EpubReader(book, rendition, toc, style, options.cacheKey ?? null);
+  const engine = new EpubReader(book, rendition, toc, style, options.cacheKey ?? null, container, flow);
 
-  // 阅读内容在 iframe 内，键盘事件不会冒泡到宿主窗口。
+  // 阅读内容在 iframe 内，键盘/滚轮事件不会冒泡到宿主窗口。
   rendition.hooks.content.register((contents: unknown) => {
     const doc = (contents as { document?: Document }).document;
     doc?.addEventListener('keydown', (event: KeyboardEvent) => engine.emitKey(event));
+    doc?.addEventListener('wheel', (event: WheelEvent) => engine.forwardWheel(event), { passive: false });
   });
 
   const render = async () => {

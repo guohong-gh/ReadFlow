@@ -124,7 +124,7 @@ async function removeById(id: string) {
 
 function jump(note: Note) {
   if (!note.bookId) {
-    ui.toast(note.bookTitle ? `《${note.bookTitle}》已从书架移除，笔记仍保留` : '这条笔记没有关联书籍');
+    ui.toast(note.bookTitle ? `《${note.bookTitle}》原书已彻底删除，笔记仍保留` : '这条笔记没有关联书籍');
     return;
   }
   if (!note.locator) {
@@ -213,7 +213,7 @@ function clearSearch() {
                 {{ note.bookTitle }}
               </span>
               <span v-if="note.chapterTitle" class="note-chapter">{{ note.chapterTitle }}</span>
-              <span v-if="!note.bookId && note.bookTitle" class="note-missing">书已移除</span>
+              <span v-if="!note.bookId && note.bookTitle" class="note-missing">原书已彻底删除</span>
             </div>
           </div>
           <div class="note-card-actions">
@@ -241,7 +241,7 @@ function clearSearch() {
           <button v-if="note.bookId && note.locator" class="note-jump-link" type="button" @click="jump(note)">
             回到原文 <ArrowUpRight :size="12" />
           </button>
-          <span v-else-if="note.locator" class="note-card-hint">原书已移除，位置不可用</span>
+          <span v-else-if="note.locator" class="note-card-hint">原书已彻底删除，无法回到原文</span>
           <span v-else class="note-card-hint">未记录原文位置</span>
         </footer>
       </article>

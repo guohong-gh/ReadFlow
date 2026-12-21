@@ -1,10 +1,16 @@
 import { load, type Store } from '@tauri-apps/plugin-store';
+import { getAppPaths } from '@/services/appPaths';
 
 let storePromise: Promise<Store> | null = null;
 
 export function getSettingsStore(): Promise<Store> {
   if (!storePromise) {
-    storePromise = load('settings.json', { autoSave: true });
+    storePromise = getAppPaths()
+      .then((info) => load(info.settingsPath || 'settings.json', { autoSave: true }))
+      .catch((err) => {
+        storePromise = null;
+        throw err;
+      });
   }
   return storePromise;
 }

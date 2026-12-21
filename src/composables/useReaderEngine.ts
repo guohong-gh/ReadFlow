@@ -8,7 +8,7 @@ import type {
   ReaderStyle,
   ReaderTocItem,
 } from '@/types';
-import type { ReaderEngine } from '@/engines/reader';
+import type { ReaderEngine, ReaderFlow } from '@/engines/reader';
 import { openEpub } from '@/engines/epub';
 import { openPdf } from '@/engines/pdf';
 import { openMarkdown, openTxt } from '@/engines/text';
@@ -23,8 +23,11 @@ import { readPathOf } from '@/utils/bookPath';
 import { errorMessage } from '@/utils/error';
 
 export interface ReaderError {
+  type: 'missing' | 'format' | 'read';
   title: string;
   message: string;
+  /** 原始错误文本，用于诊断信息复制 */
+  raw: string;
 }
 
 interface ReaderEngineOptions {
@@ -41,6 +44,7 @@ interface ReaderEngineOptions {
   selection: Ref<ReaderSelection | null>;
   pdfZoom: () => number;
   readerStyle: () => ReaderStyle;
+  flowMode: () => ReaderFlow;
   readReaderSettings: () => Promise<void>;
   resetProgress: () => void;
   scheduleSave: (next: ReaderLocation) => void;
@@ -70,18 +74,30 @@ export function useReaderEngine(options: ReaderEngineOptions) {
     const code = (err as { code?: string } | null)?.code;
     const message = errorMessage(err);
     if (code === 'FILE_MISSING' || /不存在|missing/i.test(message)) {
-      return { title: '文件缺失', message: '原始电子书文件已被移动或删除，请回到书架重新定位后再阅读。' };
+      return {
+        type: 'missing',
+        title: '文件缺失',
+        message: '原始电子书文件已被移动或删除，请重新定位文件、重新导入，或返回书架。',
+        raw: `${code ?? ''} ${message}`.trim(),
+      };
     }
     if (code === 'UNSUPPORTED_FORMAT') {
       return {
+        type: 'format',
         title: '格式不支持',
         message: '当前仅接入 EPUB、PDF、TXT 和 Markdown 阅读器，其他格式会在后续阶段开放。',
+        raw: `${code ?? ''} ${message}`.trim(),
       };
     }
     const formatLabel = options.book.value
       ? { epub: 'EPUB', pdf: 'PDF', txt: 'TXT', markdown: 'Markdown' }[options.book.value.format]
       : '电子书';
-    return { title: '无法打开这本书', message: `请确认文件完整且为有效 ${formatLabel}。${message}` };
+    return {
+      type: 'read',
+      title: '无法打开这本书',
+      message: `读取失败。请确认文件完整且为有效 ${formatLabel}，或重试。${message}`,
+      raw: `${code ?? ''} ${message}`.trim(),
+    };
   }
 
   function handleLocation(next: ReaderLocation) {
@@ -152,41 +168,33 @@ export function useReaderEngine(options: ReaderEngineOptions) {
         annotationsPromise,
       ]);
 
-      const opened = await markBookOpened(record);
-      if (unmounted) return;
-      options.book.value = opened;
-      library.updateLocal(opened.id, {
-        status: opened.status,
-        lastOpenedAt: opened.lastOpenedAt,
-        updatedAt: opened.updatedAt,
-      });
-
       await nextTick();
       if (!options.viewer.value) throw new Error('阅读区域尚未就绪');
 
       let openedReader: Awaited<ReturnType<typeof openEpub>>;
       // 文本定位缓存键：格式+版本+书 id+内容哈希前缀，与跨书定位共用同一规则。
-      const cacheKey = textCacheKey(opened.format, opened.id, opened.contentHash);
-      if (opened.format === 'pdf') {
+      const cacheKey = textCacheKey(record.format, record.id, record.contentHash);
+      if (record.format === 'pdf') {
         openedReader = await openPdf({
-          path: readPathOf(opened),
+          path: readPathOf(record),
           container: options.viewer.value,
           initialLocator: progress?.locator ?? null,
           initialZoom: options.pdfZoom(),
           cacheKey,
         });
-      } else if (opened.format === 'epub') {
+      } else if (record.format === 'epub') {
         openedReader = await openEpub({
           data: content as ArrayBuffer,
           container: options.viewer.value,
           style: options.readerStyle(),
           initialLocator: progress?.locator ?? null,
+          flow: options.flowMode(),
           cacheKey,
         });
       } else {
         const text = (content as TextContent).text;
         openedReader =
-          opened.format === 'markdown'
+          record.format === 'markdown'
             ? await openMarkdown({
                 text,
                 container: options.viewer.value,
@@ -217,10 +225,19 @@ export function useReaderEngine(options: ReaderEngineOptions) {
       await openedReader.render();
       if (unmounted) return;
 
+      // 只有真正渲染成功才标记为“在读”，避免打开失败的书被误记为已读。
+      const opened = await markBookOpened(record);
+      if (unmounted) return;
+      options.book.value = opened;
+      library.updateLocal(opened.id, {
+        status: opened.status,
+        lastOpenedAt: opened.lastOpenedAt,
+        updatedAt: opened.updatedAt,
+      });
       options.applyAnnotations();
       options.engineReady.value = true;
       options.loading.value = false;
-      if (opened.format === 'pdf' && engine.hasText) {
+      if (record.format === 'pdf' && engine.hasText) {
         const inspectText = engine.hasText.bind(engine);
         void inspectText()
           .then((hasText) => {

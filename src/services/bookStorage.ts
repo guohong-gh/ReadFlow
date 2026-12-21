@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 
-export type CopyLocation = 'install' | 'appdata' | 'custom';
+export type CopyLocation = 'install' | 'appdata' | 'custom' | 'library';
 
 export interface BookCopyInfo {
   path: string;
@@ -8,6 +8,8 @@ export interface BookCopyInfo {
   location: CopyLocation;
   /** 安装目录不可写、已回退到用户数据目录 */
   fellBack: boolean;
+  /** 相对当前书库根的路径 */
+  storageRelpath: string;
 }
 
 export interface BooksDirInfo {
@@ -21,6 +23,7 @@ export const COPY_LOCATION_LABEL: Record<CopyLocation, string> = {
   install: '软件安装目录',
   appdata: '用户数据目录',
   custom: '自定义目录',
+  library: 'ReadFlow 书库',
 };
 
 /** 把书复制进 books 目录；同名（同书同书名）会覆盖旧副本。 */

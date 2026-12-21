@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { appLogDir } from '@tauri-apps/api/path';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { openPath } from '@tauri-apps/plugin-opener';
 import {
   ArrowLeft,
   Bookmark,
@@ -28,6 +31,7 @@ import type {
 } from '@/types';
 import type { LocateHit, ReaderEngine } from '@/engines/reader';
 import { errorMessage } from '@/utils/error';
+import { useBookActions } from '@/composables/useBookActions';
 import { getNote } from '@/database/repositories/notes';
 import { useLibraryStore } from '@/stores/library';
 import { useUiStore } from '@/stores/ui';
@@ -88,12 +92,14 @@ const {
   readerStyle,
   readerVars,
   zoomPercent,
+  flowMode,
   readReaderSettings,
   changeFont,
   changeZoom,
   fitPdfWidth,
   chooseLineHeight,
   chooseTheme,
+  chooseFlowMode,
 } = useReaderAppearance({
   engine: () => engine.value,
   isPdf,
@@ -378,6 +384,7 @@ const { loadReader, destroy: destroyReader } = useReaderEngine({
   selection,
   pdfZoom: () => pdfZoom.value,
   readerStyle: () => readerStyle.value,
+  flowMode: () => flowMode.value,
   readReaderSettings,
   resetProgress: reset,
   scheduleSave,
@@ -442,28 +449,93 @@ async function applyNoteTarget(targetEngine: ReaderEngine) {
 }
 
 function handleKey(event: KeyboardEvent) {
-  // 先处理快捷键，保证在输入框里按 Ctrl/Cmd+F 也不会触发 WebView 原生查找。
-  if ((event.ctrlKey || event.metaKey) && (event.key === 'f' || event.key === 'F')) {
+  const target = event.target as HTMLElement | null;
+  const editable =
+    !!target &&
+    (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable === true);
+  const mod = event.ctrlKey || event.metaKey;
+
+  // Ctrl+F：屏蔽 WebView2 原生查找，聚焦书内搜索面板。
+  if (mod && (event.key === 'f' || event.key === 'F')) {
     event.preventDefault();
     openLocate('focus');
     return;
   }
-  const target = event.target as HTMLElement | null;
-  if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+  // Ctrl+D：唯一书签快捷键；无论焦点在哪都屏蔽 WebView2 收藏栏默认行为。
+  if (mod && (event.key === 'd' || event.key === 'D')) {
+    event.preventDefault();
+    if (!editable) void toggleBookmark();
+    return;
+  }
+  // Ctrl+G：跳转页码/进度。
+  if (mod && (event.key === 'g' || event.key === 'G')) {
+    event.preventDefault();
+    if (!editable) openLocate('focus');
+    return;
+  }
+  // Ctrl+=/-/0：PDF 缩放，其它格式调整字号；屏蔽 WebView2 页面缩放。
+  if (mod && ['=', '+', '-', '_', '0'].includes(event.key)) {
+    event.preventDefault();
+    if (editable) return;
+    if (event.key === '=' || event.key === '+') {
+      if (isPdf.value) changeZoom(0.1);
+      else changeFont(1);
+    } else if (event.key === '-' || event.key === '_') {
+      if (isPdf.value) changeZoom(-0.1);
+      else changeFont(-1);
+    } else if (isPdf.value) {
+      fitPdfWidth();
+    } else {
+      changeFont(18 - fontSize.value);
+    }
+    return;
+  }
+  // Ctrl+W/T/F12/B 不绑定功能，但屏蔽 WebView2 默认行为。
+  if (mod && ['w', 'W', 't', 'T', 'b', 'B', 'F12'].includes(event.key)) {
+    event.preventDefault();
+    return;
+  }
+
+  if (editable) return;
   if (event.key === 'Escape') {
     if (tocOpen.value || styleOpen.value || notesOpen.value || aiOpen.value || locateOpen.value) {
       event.preventDefault();
       closePanels();
+    } else if (selection.value) {
+      event.preventDefault();
+      engine.value?.clearSelection?.();
+      selection.value = null;
     }
     return;
   }
   if (event.altKey || event.ctrlKey || event.metaKey) return;
+
   if (event.key === 'ArrowRight' || event.key === 'PageDown') {
     event.preventDefault();
     void nextPage();
   } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
     event.preventDefault();
     void prevPage();
+  } else if (event.key === ' ') {
+    // 焦点在按钮/链接/菜单项时 Space 激活控件，不翻页；有选区时不翻页。
+    const tag = target?.tagName;
+    const interactive =
+      tag === 'BUTTON' ||
+      tag === 'A' ||
+      tag === 'SUMMARY' ||
+      target?.getAttribute('role') === 'menuitem' ||
+      target?.getAttribute('role') === 'button';
+    if (interactive || selection.value) return;
+    event.preventDefault();
+    if (event.shiftKey) void prevPage();
+    else void nextPage();
+  } else if (event.key === 'Home' || event.key === 'End') {
+    event.preventDefault();
+    const percent = event.key === 'Home' ? 0 : 1;
+    void (async () => {
+      const hit = await engine.value?.locatePercent?.(percent);
+      if (hit) await engine.value?.display(hit.target);
+    })();
   }
 }
 
@@ -509,6 +581,55 @@ async function goBack() {
   void router.push('/');
 }
 
+const actions = useBookActions();
+
+async function retryReader() {
+  error.value = null;
+  try {
+    await loadReader();
+  } catch (err) {
+    ui.toast(`重试失败：${errorMessage(err)}`, 'error');
+  }
+}
+
+async function reimportCurrentBook() {
+  if (!book.value) return;
+  try {
+    await library.importFiles([book.value.filePath]);
+    void router.push('/');
+  } catch (err) {
+    ui.toast(`重新导入失败：${errorMessage(err)}`, 'error');
+  }
+}
+
+async function copyReaderDiagnostics() {
+  if (!error.value) return;
+  const lines = [
+    `ReadFlow 阅读诊断信息`,
+    `时间：${new Date().toISOString()}`,
+    `书籍：${book.value?.title ?? '未知'}（${bookId.value}）`,
+    `格式：${book.value?.format ?? '未知'}`,
+    `错误：${error.value.title}`,
+    `说明：${error.value.message}`,
+    `原始错误：${error.value.raw}`,
+  ].join('\n');
+  try {
+    await navigator.clipboard.writeText(lines);
+    ui.toast('诊断信息已复制', 'success');
+  } catch {
+    ui.toast('复制失败，请手动记录错误信息', 'error');
+  }
+}
+
+async function openReaderLogs() {
+  try {
+    const dir = await appLogDir();
+    await openPath(dir);
+  } catch {
+    ui.toast('无法打开日志文件夹', 'error');
+  }
+}
+
 function isCurrentChapter(item: ReaderTocItem): boolean {
   if (isPdf.value) {
     const page = location.value?.page;
@@ -525,6 +646,10 @@ function isCurrentChapter(item: ReaderTocItem): boolean {
   return currentPath === target || currentPath.endsWith(`/${target}`);
 }
 
+let unlistenCloseRequested: (() => void) | null = null;
+let readerUnmounted = false;
+let closingAfterSave = false;
+
 function handlePageHide() {
   void flushSave();
 }
@@ -535,10 +660,32 @@ onMounted(() => {
   window.addEventListener('pagehide', handlePageHide);
   document.addEventListener('visibilitychange', handleVisibility);
   startSaveHeartbeat();
+  // 点窗口关闭按钮时先等进度落库再真正关闭，避免直接退出丢失最后位置。
+  void getCurrentWindow()
+    .onCloseRequested(async (event) => {
+      event.preventDefault();
+      if (closingAfterSave) return;
+      closingAfterSave = true;
+      try {
+        await flushSave();
+      } finally {
+        await getCurrentWindow().destroy();
+      }
+    })
+    .then((unlisten) => {
+      if (readerUnmounted) unlisten();
+      else unlistenCloseRequested = unlisten;
+    })
+    .catch(() => {
+      /* 非 Tauri 环境或窗口不可用时保持默认关闭行为 */
+    });
   void loadReader();
 });
 
 onBeforeUnmount(() => {
+  readerUnmounted = true;
+  unlistenCloseRequested?.();
+  unlistenCloseRequested = null;
   window.removeEventListener('keydown', handleKey);
   window.removeEventListener('beforeunload', handlePageHide);
   window.removeEventListener('pagehide', handlePageHide);
@@ -652,7 +799,26 @@ onBeforeUnmount(() => {
         <div class="reader-error-mark"><TriangleAlert :size="24" /></div>
         <h1>{{ error.title }}</h1>
         <p>{{ error.message }}</p>
-        <button class="btn btn-primary" type="button" @click="goBack">返回书架</button>
+        <div class="reader-error-actions">
+          <template v-if="error.type === 'missing'">
+            <button class="btn btn-primary" type="button" @click="book && actions.relocate(book)">
+              <MapPin :size="15" /> 重新定位文件
+            </button>
+            <button class="btn btn-ghost" type="button" @click="reimportCurrentBook">重新导入</button>
+            <button class="btn btn-ghost" type="button" @click="goBack">返回书架</button>
+          </template>
+          <template v-else-if="error.type === 'read'">
+            <button class="btn btn-primary" type="button" @click="retryReader">重试</button>
+            <button class="btn btn-ghost" type="button" @click="openReaderLogs">打开日志文件夹</button>
+            <button class="btn btn-ghost" type="button" @click="goBack">返回书架</button>
+          </template>
+          <template v-else>
+            <button class="btn btn-primary" type="button" @click="goBack">返回书架</button>
+          </template>
+          <button class="btn btn-ghost" type="button" @click="copyReaderDiagnostics">
+            复制诊断信息
+          </button>
+        </div>
       </div>
     </main>
 
@@ -737,12 +903,15 @@ onBeforeUnmount(() => {
         :line-heights="lineHeights"
         :themes="themes"
         :theme="ui.theme"
+        :show-flow="book?.format === 'epub'"
+        :flow-mode="flowMode"
         @close="closePanels()"
         @zoom="changeZoom"
         @fit-width="fitPdfWidth"
         @font="changeFont"
         @line-height="chooseLineHeight"
         @theme="chooseTheme"
+        @flow="chooseFlowMode"
       />
     </Transition>
 

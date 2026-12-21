@@ -1,12 +1,16 @@
 import Database from '@tauri-apps/plugin-sql';
-
-const DB_URL = 'sqlite:readflow.db';
+import { getAppPaths } from '@/services/appPaths';
 
 let dbPromise: Promise<Database> | null = null;
 
 export function getDb(): Promise<Database> {
   if (!dbPromise) {
-    dbPromise = Database.load(DB_URL);
+    dbPromise = getAppPaths()
+      .then((info) => Database.load(info.dbUrl || 'sqlite:readflow.db'))
+      .catch((err) => {
+        dbPromise = null;
+        throw err;
+      });
   }
   return dbPromise;
 }

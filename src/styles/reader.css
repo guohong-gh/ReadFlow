@@ -199,8 +199,16 @@
   line-height: 1.7;
 }
 
-.reader-error .btn {
+.reader-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
   margin-top: 12px;
+}
+
+.reader-error .btn {
+  margin-top: 0;
 }
 
 .reader-footer {

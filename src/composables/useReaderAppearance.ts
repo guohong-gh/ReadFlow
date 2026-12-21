@@ -1,7 +1,7 @@
 import { computed, ref, type ComputedRef } from 'vue';
 import { Coffee, Moon, Sun } from 'lucide-vue-next';
 import { PDF_DEFAULT_ZOOM, PDF_MAX_ZOOM, PDF_MIN_ZOOM } from '@/engines/pdf';
-import type { ReaderEngine } from '@/engines/reader';
+import type { ReaderFlow, ReaderEngine } from '@/engines/reader';
 import { readSetting, writeSetting } from '@/services/settingsService';
 import { useUiStore, type Theme } from '@/stores/ui';
 import { errorMessage } from '@/utils/error';
@@ -47,6 +47,7 @@ export function useReaderAppearance(options: ReaderAppearanceOptions) {
   const fontSize = ref(18);
   const lineHeight = ref(1.8);
   const pdfZoom = ref(PDF_DEFAULT_ZOOM);
+  const flowMode = ref<ReaderFlow>('paginated');
 
   const readerStyle = computed<ReaderStyle>(() => ({
     ...THEME_MAP[ui.theme],
@@ -64,29 +65,33 @@ export function useReaderAppearance(options: ReaderAppearanceOptions) {
   const zoomPercent = computed(() => Math.round(pdfZoom.value * 100));
 
   async function readReaderSettings() {
-    const [size, height, zoom] = await Promise.all([
+    const [size, height, zoom, flow] = await Promise.all([
       readSetting<number>('readerFontSize', 18),
       readSetting<number>('readerLineHeight', 1.8),
       readSetting<number>('pdfZoom', PDF_DEFAULT_ZOOM),
+      readSetting<string>('readerFlow', 'paginated'),
     ]);
     fontSize.value = clampFont(size);
     lineHeight.value = Math.min(2.2, Math.max(1.5, height));
     pdfZoom.value = Number.isFinite(zoom)
       ? Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, zoom))
       : PDF_DEFAULT_ZOOM;
+    flowMode.value = flow === 'scroll' ? 'scroll' : 'paginated';
   }
 
   function applyReaderStyle(keepPosition = true) {
+    void keepPosition;
     const reader = options.engine();
     if (!reader) return;
+    // EPUB 的 applyStyle 内部保留 CFI 并重排；TXT/MD/PDF 各自保持滚动位置或页码。
     reader.applyStyle(readerStyle.value);
-    if (options.isPdf.value || options.isText.value) return;
-    const cfi = keepPosition ? options.cfi() : undefined;
-    if (cfi) {
-      void reader.display(cfi).catch(() => {
-        /* 重排后 CFI 失效时保持当前页 */
-      });
-    }
+  }
+
+  function chooseFlowMode(value: ReaderFlow) {
+    if (flowMode.value === value) return;
+    flowMode.value = value;
+    options.engine()?.setFlow?.(value);
+    void writeSetting('readerFlow', value).catch(() => {});
   }
 
   function changeFont(delta: number) {
@@ -140,6 +145,7 @@ export function useReaderAppearance(options: ReaderAppearanceOptions) {
     readerStyle,
     readerVars,
     zoomPercent,
+    flowMode,
     readReaderSettings,
     applyReaderStyle,
     changeFont,
@@ -147,5 +153,6 @@ export function useReaderAppearance(options: ReaderAppearanceOptions) {
     fitPdfWidth,
     chooseLineHeight,
     chooseTheme,
+    chooseFlowMode,
   };
 }

@@ -42,6 +42,8 @@ export interface LocateOptions {
   signal?: { aborted: boolean };
 }
 
+export type ReaderFlow = 'paginated' | 'scroll';
+
 export interface ReaderEngine {
   readonly toc: ReaderTocItem[];
   display(target?: string): Promise<void>;
@@ -49,6 +51,8 @@ export interface ReaderEngine {
   prev(): Promise<void>;
   resize(width: number, height: number): void;
   applyStyle(style: ReaderStyle): void;
+  /** EPUB 专用：切换分页/连续滚动。 */
+  setFlow?(flow: ReaderFlow): void;
   /** PDF 专用；EPUB 引擎不实现。 */
   setZoom?(scale: number): void;
   /** 计算并应用适合宽度的缩放，返回实际缩放比例。 */
@@ -79,6 +83,8 @@ export interface OpenEpubOptions {
   container: HTMLElement;
   style: ReaderStyle;
   initialLocator: Locator | null;
+  /** 初始翻页方式；默认分页。 */
+  flow?: ReaderFlow;
   /** 文本定位缓存键（书名+内容哈希生成，只用 [A-Za-z0-9_-]）；缺省则不落盘缓存。 */
   cacheKey?: string;
 }

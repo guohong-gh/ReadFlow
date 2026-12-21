@@ -32,12 +32,15 @@ async function importOne(path: string): Promise<ImportOutcome> {
   try {
     const existing = await findByHash(info.hash);
     if (existing) {
+      const removed = Boolean(existing.removedAt);
       return {
         path,
-        status: 'duplicate',
+        status: removed ? 'removed-duplicate' : 'duplicate',
         bookId: existing.id,
         title: existing.title,
-        message: '该书已在书架中',
+        message: removed
+          ? '同一文件仍在本机书库记录中（内容哈希唯一），可恢复到书架；如需作为新书重新导入请先彻底删除该记录'
+          : '该书已在书架中',
       };
     }
   } catch (err) {
@@ -73,9 +76,11 @@ async function importOne(path: string): Promise<ImportOutcome> {
   }
 
   let storagePath: string | null = null;
+  let storageRelpath: string | null = null;
   try {
     const copy = await createBookCopy(id, path, title);
     storagePath = copy.path;
+    storageRelpath = copy.storageRelpath || null;
     if (copy.fellBack) {
       warning = withWarning(warning, `安装目录不可写，副本已保存到 ${copy.dir}`);
     }
@@ -90,6 +95,7 @@ async function importOne(path: string): Promise<ImportOutcome> {
     format,
     filePath: path,
     storagePath,
+    storageRelpath,
     fileSize: info.size,
     fileMtime: info.mtime,
     contentHash: info.hash,
@@ -135,6 +141,7 @@ export async function importPaths(paths: string[]): Promise<ImportSummary> {
   return {
     imported: items.filter((i) => i.status === 'imported').length,
     duplicates: items.filter((i) => i.status === 'duplicate').length,
+    removedDuplicates: items.filter((i) => i.status === 'removed-duplicate').length,
     failed: items.filter((i) => i.status === 'failed').length,
     items,
   };

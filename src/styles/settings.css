@@ -254,6 +254,14 @@
   color: var(--text-secondary);
 }
 
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .data-path {
   border: 1px solid var(--border);
   border-radius: 8px;

@@ -1,7 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import {
   createCategory,
-  deleteBookRecord,
   deleteCategory,
   getBook,
   listBooks,
@@ -20,6 +19,18 @@ const STAT_CONCURRENCY = 8;
 const COPY_CONCURRENCY = 2;
 
 export async function loadLibrary(): Promise<{ books: Book[]; categories: Category[] }> {
+  // 便携版移动目录 / 书库迁移后，按 storage_relpath 修复绝对路径，再加载书架。
+  try {
+    await invoke('library_repair_paths');
+  } catch {
+    /* 不影响正常加载 */
+  }
+  // 启动时重试上次彻底删除残留的待清理文件。
+  try {
+    await invoke('retry_pending_purges');
+  } catch {
+    /* 迁移中或无残留时忽略 */
+  }
   const [books, categories] = await Promise.all([listBooks(), listCategories()]);
   return { books, categories };
 }
@@ -44,12 +55,24 @@ export async function checkMissingFiles(books: Book[]): Promise<Book[]> {
   const lostCopies: string[] = [];
   const updated = stats.map(({ book, stat, lostCopy }) => {
     const missing = !stat.exists;
+    const missingReason = missing
+      ? book.storagePath
+        ? '书库副本与原始导入文件均不存在，可能已被移动或删除'
+        : '原始导入文件已被移动或删除'
+      : null;
     if (missing !== book.missing) {
       changed.push({ id: book.id, missing });
     }
     if (lostCopy) lostCopies.push(book.id);
-    if (missing === book.missing && !lostCopy) return book;
-    return { ...book, missing, ...(lostCopy ? { storagePath: null } : {}) };
+    if (missing === book.missing && !lostCopy && missingReason === (book.missingReason ?? null)) {
+      return book;
+    }
+    return {
+      ...book,
+      missing,
+      missingReason,
+      ...(lostCopy ? { storagePath: null, storageRelpath: null } : {}),
+    };
   });
 
   if (changed.length) {
@@ -58,7 +81,7 @@ export async function checkMissingFiles(books: Book[]): Promise<Book[]> {
   if (lostCopies.length) {
     await mapLimit(lostCopies, 4, async (id) => {
       try {
-        await updateBook(id, { storagePath: null });
+        await updateBook(id, { storagePath: null, storageRelpath: null });
       } catch {
         /* 清空副本记录失败不影响本次展示 */
       }
@@ -81,7 +104,7 @@ export async function backfillBookCopies(
   await mapLimit(pending, COPY_CONCURRENCY, async (book) => {
     try {
       const copy = await createBookCopy(book.id, book.filePath, book.title);
-      await updateBook(book.id, { storagePath: copy.path });
+      await updateBook(book.id, { storagePath: copy.path, storageRelpath: copy.storageRelpath || null });
       onCopied(book.id, copy.path);
       done += 1;
     } catch {
@@ -103,24 +126,47 @@ export async function setBookCategory(id: string, categoryId: string | null): Pr
   await updateBook(id, { categoryId, updatedAt: new Date().toISOString() });
 }
 
-export async function removeBookRecord(id: string): Promise<void> {
+export async function removeBookFromShelf(id: string): Promise<Book> {
+  await updateBook(id, { removedAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
   const book = await getBook(id);
   if (!book) throw { code: 'BOOK_NOT_FOUND', message: '书籍记录不存在' };
-  await deleteBookRecord(id, book.title);
+  return book;
+}
+
+export async function restoreBookToShelf(id: string): Promise<Book> {
+  await updateBook(id, { removedAt: null, updatedAt: new Date().toISOString() });
+  const book = await getBook(id);
+  if (!book) throw { code: 'BOOK_NOT_FOUND', message: '书籍记录不存在' };
+  return book;
+}
+
+export async function purgeBookRecord(book: Book): Promise<PendingPurge> {
+  const pending = await invoke<PendingPurge>('purge_book_record', { bookId: book.id });
   try {
     await deleteQaCorpusCache(book);
   } catch {
-    /* 缓存清理失败不影响记录删除 */
+    /* 缓存清理失败不影响彻底删除 */
   }
-  if (book.coverPath) {
-    try {
-      await invoke('cover_delete', { path: book.coverPath });
-    } catch {
-      /* 封面清理失败不影响记录删除 */
-    }
-  }
-  // 只删 books 目录内的副本，原始文件始终保留。
-  await deleteBookCopy(book.storagePath);
+  return pending;
+}
+
+export interface PendingPurge {
+  id: string;
+  bookId: string;
+  copyPath: string | null;
+  coverPath: string | null;
+  cacheKey: string | null;
+  createdAt: string;
+  attempts: number;
+  lastError: string | null;
+}
+
+export function listPendingPurges(): Promise<PendingPurge[]> {
+  return invoke<PendingPurge[]>('list_pending_purges');
+}
+
+export function retryPendingPurges(): Promise<number> {
+  return invoke<number>('retry_pending_purges');
 }
 
 export interface RelocateResult {
@@ -144,8 +190,11 @@ export async function relocateBook(
 
   // 重新定位后按新文件重建副本；副本创建失败时退回引用原文件。
   let storagePath: string | null;
+  let storageRelpath: string | null = null;
   try {
-    storagePath = (await createBookCopy(id, newPath, book.title)).path;
+    const copy = await createBookCopy(id, newPath, book.title);
+    storagePath = copy.path;
+    storageRelpath = copy.storageRelpath || null;
   } catch {
     storagePath = null;
   }
@@ -156,6 +205,7 @@ export async function relocateBook(
   await updateBook(id, {
     filePath: newPath,
     storagePath,
+    storageRelpath,
     fileSize: info.size,
     fileMtime: info.mtime,
     contentHash: info.hash,

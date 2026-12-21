@@ -2,8 +2,9 @@ import { open } from '@tauri-apps/plugin-dialog';
 import type { Book } from '@/types';
 import { useLibraryStore } from '@/stores/library';
 import { useUiStore } from '@/stores/ui';
+import { getBookDeletionImpact } from '@/database/repositories/books';
 import { errorCode, errorMessage } from '@/utils/error';
-import { FORMAT_LABEL } from '@/utils/format';
+import { FORMAT_LABEL, formatFileSize } from '@/utils/format';
 
 const FILTERS = [
   {
@@ -50,18 +51,48 @@ export function useBookActions() {
   }
 
   async function remove(book: Book) {
+    try {
+      await library.remove(book);
+      ui.toast(`《${book.title}》已从书架移除，阅读成果已保留`, 'success', {
+        actionLabel: '撤销',
+        action: async () => {
+          try {
+            await library.restore(book);
+            ui.toast(`已恢复《${book.title}》到书架`, 'success');
+          } catch (err) {
+            ui.toast(`撤销失败：${errorMessage(err)}`, 'error');
+          }
+        },
+      });
+    } catch (err) {
+      ui.toast(`从书架移除失败：${errorMessage(err)}`, 'error');
+    }
+  }
+
+  async function purge(book: Book) {
+    let impact = { annotations: 0, conversations: 0, notes: 0 };
+    try {
+      impact = await getBookDeletionImpact(book.id);
+    } catch {
+      /* 计数失败时仍展示基础后果 */
+    }
+    const copySize = book.storagePath ? `本地副本（${formatFileSize(book.fileSize)}）` : '无本地副本';
     const confirmed = await ui.askConfirm({
-      title: '移除书架记录',
-      message: `将移除《${book.title}》的书架记录与本地副本，并删除该书的阅读进度、标注与阅读助手对话；笔记会保留。\n原始电子书文件不会被删除。`,
-      confirmText: '移除记录',
+      title: `彻底删除《${book.title}》`,
+      message: `将永久删除：\n· ${copySize}与封面缓存\n· 阅读进度\n· ${impact.annotations} 条标注/书签\n· ${impact.conversations} 条 AI 对话\n\n将保留 ${impact.notes} 条笔记（原书删除后仍可查阅，但无法回到原文）。\n原始导入文件不会被删除。\n\n彻底删除后无法通过 ReadFlow 撤销。`,
+      confirmText: '彻底删除',
       danger: true,
     });
     if (!confirmed) return;
     try {
-      await library.remove(book);
-      ui.toast('已移除书架记录', 'success');
+      const pending = await library.purge(book);
+      if (pending.lastError) {
+        ui.toast(`书籍记录已删除，但残留文件清理失败：${pending.lastError}`, 'error');
+      } else {
+        ui.toast(`已彻底删除《${book.title}》`, 'success');
+      }
     } catch (err) {
-      ui.toast(`移除失败：${errorMessage(err)}`, 'error');
+      ui.toast(`彻底删除失败：${errorMessage(err)}`, 'error');
     }
   }
 
@@ -75,5 +106,5 @@ export function useBookActions() {
     await library.toggleFavorite(book);
   }
 
-  return { relocate, remove, toggleFinished, toggleFavorite };
+  return { relocate, remove, purge, toggleFinished, toggleFavorite };
 }

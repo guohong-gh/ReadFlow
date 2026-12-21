@@ -22,7 +22,7 @@ use reqwest::Url;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -1409,13 +1409,7 @@ async fn download_chapters_book(
 }
 
 fn downloads_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| {
-            AppError::new("DOWNLOAD_DIR_FAILED", "无法定位下载目录").with_detail(err.to_string())
-        })?
-        .join(DOWNLOADS_SUBDIR);
+    let dir = crate::app_paths::app_data_root(app)?.join(DOWNLOADS_SUBDIR);
     fs::create_dir_all(&dir)?;
     Ok(dir)
 }

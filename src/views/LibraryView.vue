@@ -16,13 +16,19 @@ onMounted(() => {
   library.init();
 });
 
-const chips = computed(() => [
-  { key: 'all' as LibraryFilter, label: '全部', count: library.stats.total },
-  { key: 'unread' as LibraryFilter, label: '未读', count: library.stats.unread },
-  { key: 'reading' as LibraryFilter, label: '在读', count: library.stats.reading },
-  { key: 'finished' as LibraryFilter, label: '已读', count: library.stats.finished },
-  { key: 'favorite' as LibraryFilter, label: '收藏', count: library.stats.favorite },
-]);
+const chips = computed(() => {
+  const base = [
+    { key: 'all' as LibraryFilter, label: '全部', count: library.stats.total },
+    { key: 'unread' as LibraryFilter, label: '未读', count: library.stats.unread },
+    { key: 'reading' as LibraryFilter, label: '在读', count: library.stats.reading },
+    { key: 'finished' as LibraryFilter, label: '已读', count: library.stats.finished },
+    { key: 'favorite' as LibraryFilter, label: '收藏', count: library.stats.favorite },
+  ];
+  if (library.stats.missing > 0) {
+    base.push({ key: 'missing' as LibraryFilter, label: '只看缺失', count: library.stats.missing });
+  }
+  return base;
+});
 
 const isReallyEmpty = computed(() => !library.loading && library.books.length === 0);
 </script>

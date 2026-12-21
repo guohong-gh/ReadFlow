@@ -113,6 +113,16 @@
   color: var(--accent);
 }
 
+.toast-action {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .toast-close {
   color: var(--text-tertiary);
   display: grid;

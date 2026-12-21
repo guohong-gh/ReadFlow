@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use crate::error::AppError;
 
@@ -34,9 +34,7 @@ pub struct BackupInfo {
 }
 
 fn app_data(app: &AppHandle) -> Result<PathBuf, AppError> {
-    app.path().app_data_dir().map_err(|err| {
-        AppError::new("APP_PATH", "无法获取应用数据目录").with_detail(err.to_string())
-    })
+    crate::app_paths::app_data_root(app)
 }
 
 fn io_error(message: &str, err: std::io::Error) -> AppError {

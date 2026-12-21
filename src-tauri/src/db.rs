@@ -1,3 +1,19 @@
+pub const MIGRATION_V5: &str = r#"
+ALTER TABLE books ADD COLUMN storage_relpath TEXT;
+ALTER TABLE books ADD COLUMN removed_at TEXT;
+CREATE TABLE IF NOT EXISTS pending_purges (
+  id          TEXT PRIMARY KEY,
+  book_id     TEXT,
+  copy_path   TEXT,
+  cover_path  TEXT,
+  cache_key   TEXT,
+  sha256      TEXT,
+  created_at  TEXT NOT NULL,
+  attempts    INTEGER NOT NULL DEFAULT 0,
+  last_error  TEXT
+);
+"#;
+
 pub const INIT_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS categories (
   id         TEXT PRIMARY KEY,

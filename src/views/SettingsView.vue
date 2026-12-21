@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { getVersion } from '@tauri-apps/api/app';
-import { appDataDir } from '@tauri-apps/api/path';
 import { open } from '@tauri-apps/plugin-dialog';
 import { openPath, openUrl } from '@tauri-apps/plugin-opener';
 import {
@@ -46,6 +45,25 @@ import {
 import { AI_PROVIDERS, CUSTOM_PROVIDER, inferProviderKind, providerOf } from '@/services/aiProviders';
 import { errorMessage } from '@/utils/error';
 import { COPY_LOCATION_LABEL, getBooksDirInfo, type BooksDirInfo } from '@/services/bookStorage';
+import { listRemovedBooks } from '@/database/repositories/books';
+import {
+  listPendingPurges,
+  purgeBookRecord,
+  restoreBookToShelf,
+  retryPendingPurges,
+  type PendingPurge,
+} from '@/services/libraryService';
+import type { Book } from '@/types';
+import {
+  changeLibraryRoot,
+  cleanupOldLibraryCopies,
+  getLibraryInfo,
+  repairLibraryPaths,
+  resumeLibraryMigration,
+  rollbackLibraryMigration,
+  type LibraryInfo,
+  type MigrationLog,
+} from '@/services/libraryLocationService';
 import {
   DEFAULT_UPDATE_REPO,
   checkForUpdate,
@@ -68,6 +86,231 @@ const ui = useUiStore();
 
 const dataDir = ref('');
 const booksDir = ref<BooksDirInfo | null>(null);
+const libraryInfo = ref<LibraryInfo | null>(null);
+const libraryBusy = ref(false);
+
+const migration = computed<MigrationLog | null>(() => libraryInfo.value?.migration ?? null);
+const migrationStateLabel = computed(() => {
+  switch (migration.value?.state) {
+    case 'running':
+      return '迁移未完成';
+    case 'completed_pending_cleanup':
+      return `迁移已完成，旧副本保留至 ${new Date(migration.value.cleanupAfter).toLocaleDateString()}`;
+    case 'completed_cleaned':
+      return '迁移已完成，旧副本已清理';
+    case 'rollback_required':
+      return '迁移异常，需要回滚';
+    case 'rolled_back':
+      return '迁移已回滚';
+    default:
+      return '';
+  }
+});
+const migrationCounts = computed(() => {
+  const items = migration.value?.items ?? [];
+  return {
+    committed: items.filter((item) => item.state === 'committed').length,
+    adopted: items.filter((item) => item.state === 'adopted').length,
+    conflict: items.filter((item) => item.state === 'conflict').length,
+    failed: items.filter((item) => item.state === 'failed').length,
+    pending: items.filter((item) => item.state === 'pending' || item.state === 'verified').length,
+  };
+});
+
+async function refreshLibraryInfo() {
+  try {
+    libraryInfo.value = await getLibraryInfo();
+    dataDir.value = libraryInfo.value.dataRoot;
+    booksDir.value = await getBooksDirInfo();
+  } catch {
+    /* 保留已有展示 */
+  }
+}
+
+async function runLibraryAction(
+  action: () => Promise<unknown>,
+  successMessage: string | ((result: unknown) => string),
+) {
+  if (libraryBusy.value) return;
+  libraryBusy.value = true;
+  try {
+    const result = await action();
+    const message =
+      typeof successMessage === 'function' ? successMessage(result) : successMessage;
+    ui.toast(message, 'success');
+    await library.refresh();
+    await refreshLibraryInfo();
+  } catch (err) {
+    ui.toast(`操作失败：${errorMessage(err)}`, 'error');
+    await refreshLibraryInfo();
+  } finally {
+    libraryBusy.value = false;
+  }
+}
+
+async function changeLibraryLocation() {
+  if (libraryBusy.value) return;
+  if (libraryInfo.value?.lockedByOther) {
+    ui.toast('另一个 ReadFlow 窗口正在使用当前书库，请先关闭它', 'error');
+    return;
+  }
+  let picked: string | null;
+  try {
+    picked = await open({ directory: true, multiple: false, title: '选择书库位置' });
+  } catch {
+    picked = null;
+  }
+  if (!picked) return;
+  const choice = window.prompt(
+    '选择更改方式：输入 1 将现有书籍迁移到新位置（不删除旧副本，保留 7 天）；输入 2 仅更改以后导入的位置。',
+    '1',
+  );
+  if (choice !== '1' && choice !== '2') return;
+  if (
+    choice === '1' &&
+    !window.confirm('迁移会复制现有书籍到新位置并更新数据库路径，旧副本保留 7 天后可手动清理。继续吗？')
+  ) {
+    return;
+  }
+  await runLibraryAction(
+    () => changeLibraryRoot(picked as string, choice === '1' ? 'migrate' : 'future'),
+    (result) => {
+      if (choice === '2') return '已更新书库位置，旧书仍保留在原位置可读';
+      const summary = result as {
+        state?: string;
+        committed?: number;
+        adopted?: number;
+        conflicts?: number;
+        failed?: number;
+      };
+      if (summary?.state === 'completed_pending_cleanup') {
+        if (summary.conflicts) {
+          return `迁移完成，但有 ${summary.conflicts} 本因目标同名冲突保留旧路径，请检查后手动处理；旧副本保留 7 天`;
+        }
+        return '书库迁移完成，旧副本保留 7 天';
+      }
+      return `迁移未完成：失败 ${summary?.failed ?? 0}，冲突 ${summary?.conflicts ?? 0}，可在设置页继续或回滚`;
+    },
+  );
+}
+
+async function handleResumeMigration() {
+  await runLibraryAction(resumeLibraryMigration, '已继续迁移并校验完成');
+}
+
+async function handleRollbackMigration() {
+  if (!window.confirm('回滚会把书籍路径恢复到迁移前的位置，并删除迁移生成的新副本。继续吗？')) return;
+  await runLibraryAction(rollbackLibraryMigration, '已回滚到迁移前书库');
+}
+
+async function handleCleanupOldCopies() {
+  if (!window.confirm('将永久删除迁移前的旧书籍副本，清理后无法通过 ReadFlow 回滚。继续吗？')) return;
+  await runLibraryAction(cleanupOldLibraryCopies, '旧副本已清理');
+}
+
+async function handleRepairPaths() {
+  await runLibraryAction(repairLibraryPaths, '已按当前书库位置修复书籍路径');
+}
+
+const removedBooks = ref<Book[]>([]);
+const pendingPurges = ref<PendingPurge[]>([]);
+const removedBusy = ref(false);
+
+async function loadRemovedData() {
+  try {
+    removedBooks.value = await listRemovedBooks();
+  } catch {
+    removedBooks.value = [];
+  }
+  try {
+    pendingPurges.value = await listPendingPurges();
+  } catch {
+    pendingPurges.value = [];
+  }
+}
+
+async function handleRestoreRemoved(book: Book) {
+  removedBusy.value = true;
+  try {
+    await restoreBookToShelf(book.id);
+    ui.toast(`《${book.title}》已恢复到书架`, 'success');
+    await loadRemovedData();
+    await library.refresh();
+  } catch (err) {
+    ui.toast(`恢复失败：${errorMessage(err)}`, 'error');
+  } finally {
+    removedBusy.value = false;
+  }
+}
+
+async function handlePurgeRemoved(book: Book) {
+  const confirmed = await ui.askConfirm({
+    title: `彻底删除《${book.title}》`,
+    message:
+      '将永久删除本地副本、封面缓存、阅读进度、标注/书签与 AI 对话；笔记会保留但无法再回到原文。原始导入文件不会被删除。彻底删除后无法撤销。',
+    confirmText: '彻底删除',
+    danger: true,
+  });
+  if (!confirmed) return;
+  removedBusy.value = true;
+  try {
+    const pending = await purgeBookRecord(book);
+    if (pending.lastError) {
+      ui.toast(`记录已删除，但残留文件清理失败：${pending.lastError}`, 'error');
+    } else {
+      ui.toast(`已彻底删除《${book.title}》`, 'success');
+    }
+    await loadRemovedData();
+    await library.refresh();
+  } catch (err) {
+    ui.toast(`彻底删除失败：${errorMessage(err)}`, 'error');
+  } finally {
+    removedBusy.value = false;
+  }
+}
+
+async function handleCleanupRemoved() {
+  if (!removedBooks.value.length) return;
+  const confirmed = await ui.askConfirm({
+    title: `彻底删除 ${removedBooks.value.length} 本已移除的书籍`,
+    message:
+      '将永久删除这些书籍的本地副本、封面缓存、阅读进度、标注/书签与 AI 对话；笔记会保留但无法再回到原文。原始导入文件不会被删除。此操作无法撤销。',
+    confirmText: '全部彻底删除',
+    danger: true,
+  });
+  if (!confirmed) return;
+  removedBusy.value = true;
+  let failed = 0;
+  let failedFiles = 0;
+  for (const book of removedBooks.value) {
+    try {
+      const pending = await purgeBookRecord(book);
+      if (pending.lastError) failedFiles += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  ui.toast(
+    `清理完成${failed ? `，${failed} 本失败` : ''}${failedFiles ? `，${failedFiles} 本有残留文件待清理` : ''}`,
+    failed || failedFiles ? 'error' : 'success',
+  );
+  await loadRemovedData();
+  await library.refresh();
+  removedBusy.value = false;
+}
+
+async function handleRetryPending() {
+  removedBusy.value = true;
+  try {
+    const cleared = await retryPendingPurges();
+    ui.toast(cleared ? `已清理 ${cleared} 条残留文件` : '仍有残留文件无法删除，请查看原因', cleared ? 'success' : 'info');
+    await loadRemovedData();
+  } catch (err) {
+    ui.toast(`重试清理失败：${errorMessage(err)}`, 'error');
+  } finally {
+    removedBusy.value = false;
+  }
+}
 const appVersion = ref('0.9.4');
 const backupBusy = ref(false);
 const restoreBusy = ref(false);
@@ -245,7 +488,8 @@ const copyDirLabel = computed(() =>
 
 onMounted(async () => {
   try {
-    dataDir.value = await appDataDir();
+    libraryInfo.value = await getLibraryInfo();
+    dataDir.value = libraryInfo.value.dataRoot;
   } catch {
     dataDir.value = '';
   }
@@ -253,6 +497,11 @@ onMounted(async () => {
     booksDir.value = await getBooksDirInfo();
   } catch {
     booksDir.value = null;
+  }
+  try {
+    void loadRemovedData();
+  } catch {
+    /* 忽略 */
   }
   try {
     appVersion.value = await getVersion();
@@ -778,8 +1027,133 @@ async function revealCopyDir() {
         </div>
       </div>
       <p class="settings-hint">
-        数据库、封面与设置都在数据目录。导入书籍时会复制一份到 books 目录，原文件移动或删除后仍可阅读。
+        数据库、封面与设置都在数据目录。导入书籍时会复制一份到当前书库目录，原文件移动或删除后仍可阅读。
       </p>
+      <div v-if="libraryInfo" class="settings-row">
+        <div>
+          <strong>书库位置</strong>
+          <p class="path-text">{{ libraryInfo.libraryRoot }}</p>
+          <p v-if="libraryInfo.isDefaultRoot" class="settings-hint">当前为默认位置</p>
+          <p v-if="libraryInfo.lockedByOther" class="settings-hint">
+            另一个 ReadFlow 窗口正在使用当前书库，请先关闭它再更改位置。
+          </p>
+          <p v-if="migration" class="settings-hint">
+            {{ migrationStateLabel }}（已提交 {{ migrationCounts.committed }}，沿用 {{ migrationCounts.adopted }}，
+            冲突 {{ migrationCounts.conflict }}，失败 {{ migrationCounts.failed }}，待处理 {{ migrationCounts.pending }}）
+          </p>
+        </div>
+        <div class="settings-actions">
+          <button
+            class="btn btn-ghost"
+            type="button"
+            :disabled="libraryBusy || libraryInfo.lockedByOther"
+            @click="changeLibraryLocation"
+          >
+            {{ libraryBusy ? '处理中…' : '更改书库位置' }}
+          </button>
+          <button
+            v-if="migration?.state === 'running'"
+            class="btn btn-ghost"
+            type="button"
+            :disabled="libraryBusy"
+            @click="handleResumeMigration"
+          >
+            继续迁移
+          </button>
+          <button
+            v-if="
+              migration &&
+              ['running', 'completed_pending_cleanup', 'rollback_required'].includes(migration.state)
+            "
+            class="btn btn-ghost"
+            type="button"
+            :disabled="libraryBusy"
+            @click="handleRollbackMigration"
+          >
+            回滚迁移
+          </button>
+          <button
+            v-if="migration?.state === 'completed_pending_cleanup'"
+            class="btn btn-ghost"
+            type="button"
+            :disabled="libraryBusy"
+            @click="handleCleanupOldCopies"
+          >
+            清理旧副本
+          </button>
+          <button
+            class="btn btn-ghost"
+            type="button"
+            :disabled="libraryBusy || libraryInfo.lockedByOther"
+            @click="handleRepairPaths"
+          >
+            修复书籍路径
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="settings-section">
+      <div class="settings-head">
+        <h2>已移除的书籍</h2>
+        <p>从书架移除不会删除阅读成果；这里可恢复或彻底删除。彻底删除后笔记仍可查阅，但原书关联失效。</p>
+      </div>
+      <div v-if="pendingPurges.length" class="settings-row">
+        <div>
+          <strong>待清理残留文件（{{ pendingPurges.length }}）</strong>
+          <p v-for="item in pendingPurges" :key="item.id" class="path-text">
+            {{ item.copyPath || item.coverPath || item.bookId }}
+            <template v-if="item.lastError"> — {{ item.lastError }}</template>
+          </p>
+        </div>
+        <div class="settings-actions">
+          <button class="btn btn-ghost" type="button" :disabled="removedBusy" @click="handleRetryPending">
+            重试清理
+          </button>
+        </div>
+      </div>
+      <p v-if="!removedBooks.length" class="settings-hint">暂无已移除的书籍。阅读成果会保留在书库中。</p>
+      <div v-for="book in removedBooks" :key="book.id" class="settings-row">
+        <div>
+          <strong>{{ book.title }}</strong>
+          <p>
+            {{ book.author || '未知作者' }} · 占用 {{ formatBytes(book.fileSize) }} · 移除于
+            {{ book.removedAt ? new Date(book.removedAt).toLocaleString() : '未知时间' }}
+          </p>
+        </div>
+        <div class="settings-actions">
+          <button
+            class="btn btn-ghost"
+            type="button"
+            :disabled="removedBusy"
+            @click="handleRestoreRemoved(book)"
+          >
+            恢复到书架
+          </button>
+          <button
+            class="btn btn-danger-ghost"
+            type="button"
+            :disabled="removedBusy"
+            @click="handlePurgeRemoved(book)"
+          >
+            彻底删除…
+          </button>
+        </div>
+      </div>
+      <div v-if="removedBooks.length" class="settings-row">
+        <div>
+          <strong>清理全部已移除的书籍</strong>
+          <p>逐本彻底删除；单个失败不影响其他书籍。</p>
+        </div>
+        <button
+          class="btn btn-danger-ghost"
+          type="button"
+          :disabled="removedBusy"
+          @click="handleCleanupRemoved"
+        >
+          全部彻底删除…
+        </button>
+      </div>
     </section>
 
     <section class="settings-section">

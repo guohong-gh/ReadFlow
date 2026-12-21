@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use crate::books::sanitize_id;
 use crate::error::AppError;
@@ -10,13 +10,7 @@ use crate::error::AppError;
 const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 fn cache_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| {
-            AppError::new("PATH_ERROR", "无法定位应用数据目录").with_detail(e.to_string())
-        })?
-        .join("textcache");
+    let dir = crate::app_paths::app_data_root(app)?.join("textcache");
     fs::create_dir_all(&dir)?;
     Ok(dir)
 }
