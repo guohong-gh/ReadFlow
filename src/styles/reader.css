@@ -247,6 +247,44 @@
   cursor: default;
 }
 
+.reader-footer-center {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.reader-flow-switch {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--reader-fg) 7%, transparent);
+}
+
+.reader-flow-switch button {
+  padding: 4px 9px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--reader-muted);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.reader-flow-switch button:hover {
+  color: var(--reader-fg);
+}
+
+.reader-flow-switch button.active {
+  background: var(--reader-bg);
+  color: var(--reader-fg);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(20, 20, 18, 0.14);
+}
+
 .reader-footer-meta {
   min-width: 0;
   display: flex;

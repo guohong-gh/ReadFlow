@@ -7,8 +7,10 @@ import { openPath } from '@tauri-apps/plugin-opener';
 import {
   ArrowLeft,
   Bookmark,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   List,
   Loader2,
   MapPin,
@@ -80,6 +82,7 @@ const HIGHLIGHT_COLORS: Array<{ key: HighlightColor; label: string }> = [
 const CHAPTER_LABEL = '正文';
 
 const isPdf = computed(() => book.value?.format === 'pdf');
+const isEpub = computed(() => book.value?.format === 'epub');
 const isText = computed(() => book.value?.format === 'txt' || book.value?.format === 'markdown');
 const engine = shallowRef<ReaderEngine | null>(null);
 
@@ -407,6 +410,7 @@ const pageLabel = computed(() => {
 });
 const canPrev = computed(() => engineReady.value && !navBusy.value && !location.value?.atStart);
 const canNext = computed(() => engineReady.value && !navBusy.value && !location.value?.atEnd);
+const isEpubScroll = computed(() => isEpub.value && flowMode.value === 'scroll');
 const selectionMenuStyle = computed<Record<string, string>>(() => {
   const rect = selection.value?.rect;
   const viewportWidth = typeof window === 'undefined' ? 1280 : window.innerWidth;
@@ -516,6 +520,16 @@ function handleKey(event: KeyboardEvent) {
   } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
     event.preventDefault();
     void prevPage();
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (isPdf.value) return;
+    event.preventDefault();
+    if (flowMode.value === 'scroll' && engine.value?.scrollBy) {
+      engine.value.scrollBy(event.key === 'ArrowDown' ? 120 : -120);
+    } else if (event.key === 'ArrowDown') {
+      void nextPage();
+    } else {
+      void prevPage();
+    }
   } else if (event.key === ' ') {
     // 焦点在按钮/链接/菜单项时 Space 激活控件，不翻页；有选区时不翻页。
     const tag = target?.tagName;
@@ -650,6 +664,23 @@ let unlistenCloseRequested: (() => void) | null = null;
 let readerUnmounted = false;
 let closingAfterSave = false;
 
+async function closeReaderWindow() {
+  const win = getCurrentWindow();
+  unlistenCloseRequested?.();
+  unlistenCloseRequested = null;
+  try {
+    await win.destroy();
+    return;
+  } catch {
+    /* destroy 不可用时退回普通 close，避免拦截后窗口无法关闭 */
+  }
+  try {
+    await win.close();
+  } catch {
+    closingAfterSave = false;
+  }
+}
+
 function handlePageHide() {
   void flushSave();
 }
@@ -668,12 +699,13 @@ onMounted(() => {
       closingAfterSave = true;
       try {
         await flushSave();
-      } finally {
-        await getCurrentWindow().destroy();
+      } catch {
+        /* 保存失败也继续关闭，不把窗口卡死 */
       }
+      await closeReaderWindow();
     })
     .then((unlisten) => {
-      if (readerUnmounted) unlisten();
+      if (readerUnmounted || closingAfterSave) unlisten();
       else unlistenCloseRequested = unlisten;
     })
     .catch(() => {
@@ -824,16 +856,38 @@ onBeforeUnmount(() => {
 
     <footer v-if="!error" class="reader-footer">
       <button class="reader-nav-btn" type="button" :disabled="!canPrev" @click="prevPage">
-        <ChevronLeft :size="17" /> 上一页
+        <component :is="isEpubScroll ? ChevronUp : ChevronLeft" :size="17" />
+        {{ isEpubScroll ? '向上' : '上一页' }}
       </button>
-      <div class="reader-footer-meta">
-        <span>{{ chapterLabel }}</span>
-        <span class="reader-dot">·</span>
-        <span>{{ percent }}%</span>
-        <span v-if="pageLabel" class="reader-page">{{ pageLabel }}</span>
+      <div class="reader-footer-center">
+        <div class="reader-footer-meta">
+          <span>{{ chapterLabel }}</span>
+          <span class="reader-dot">·</span>
+          <span>{{ percent }}%</span>
+          <span v-if="pageLabel" class="reader-page">{{ pageLabel }}</span>
+        </div>
+        <div v-if="isEpub" class="reader-flow-switch" role="group" aria-label="阅读方式">
+          <button
+            type="button"
+            :class="{ active: flowMode === 'paginated' }"
+            :aria-pressed="flowMode === 'paginated'"
+            @click="chooseFlowMode('paginated')"
+          >
+            翻页
+          </button>
+          <button
+            type="button"
+            :class="{ active: flowMode === 'scroll' }"
+            :aria-pressed="flowMode === 'scroll'"
+            @click="chooseFlowMode('scroll')"
+          >
+            滚动
+          </button>
+        </div>
       </div>
       <button class="reader-nav-btn" type="button" :disabled="!canNext" @click="nextPage">
-        下一页 <ChevronRight :size="17" />
+        {{ isEpubScroll ? '向下' : '下一页' }}
+        <component :is="isEpubScroll ? ChevronDown : ChevronRight" :size="17" />
       </button>
     </footer>
 
@@ -903,7 +957,7 @@ onBeforeUnmount(() => {
         :line-heights="lineHeights"
         :themes="themes"
         :theme="ui.theme"
-        :show-flow="book?.format === 'epub'"
+        :show-flow="isEpub"
         :flow-mode="flowMode"
         @close="closePanels()"
         @zoom="changeZoom"

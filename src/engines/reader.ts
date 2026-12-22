@@ -53,6 +53,8 @@ export interface ReaderEngine {
   applyStyle(style: ReaderStyle): void;
   /** EPUB 专用：切换分页/连续滚动。 */
   setFlow?(flow: ReaderFlow): void;
+  /** EPUB 连续滚动模式：按像素滚动一段距离。 */
+  scrollBy?(delta: number): void;
   /** PDF 专用；EPUB 引擎不实现。 */
   setZoom?(scale: number): void;
   /** 计算并应用适合宽度的缩放，返回实际缩放比例。 */

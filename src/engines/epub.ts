@@ -240,6 +240,13 @@ function pointAt(
   return { node: found.node, offset: Math.min(found.node.length, Math.max(0, offset - found.start)) };
 }
 
+interface EpubViewManager {
+  container?: HTMLElement;
+  settings?: { overflow?: string };
+  stage?: { overflow?: (value: string) => void };
+  clear?: () => void;
+}
+
 class EpubReader implements ReaderEngine {
   readonly toc: ReaderTocItem[];
   private readonly book: EpubBook;
@@ -254,7 +261,7 @@ class EpubReader implements ReaderEngine {
     this.emit(raw);
   };
   private readonly onSelected = (cfiRange: string, contents: unknown) => this.emitSelection(cfiRange, contents);
-  private readonly onHostWheel = (event: WheelEvent) => this.handleWheel(event, false);
+  private readonly onHostWheel = (event: WheelEvent) => this.handleWheel(event);
   private readonly hostContainer: HTMLElement;
   private flowMode: ReaderFlow;
   /** 重排/缩放期间屏蔽中间 relocated，防止把临时位置当成进度写入。 */
@@ -263,6 +270,7 @@ class EpubReader implements ReaderEngine {
   private lastResizeWidth = 0;
   private lastResizeHeight = 0;
   private lastWheelAt = 0;
+  private chapterTurnPending = false;
   private readonly applied = new Map<string, { anchor: string; element?: SVGElement }>();
   private destroyed = false;
   private locationsReady = false;
@@ -313,9 +321,23 @@ class EpubReader implements ReaderEngine {
     }
   }
 
+  private managerInternal(): EpubViewManager | null {
+    return (this.rendition as unknown as { manager?: EpubViewManager }).manager ?? null;
+  }
+
   private scroller(): HTMLElement | null {
-    const manager = (this.rendition as unknown as { manager?: { container?: HTMLElement } }).manager;
-    return manager?.container ?? null;
+    const container = this.managerInternal()?.container;
+    if (container) return container;
+    return this.hostContainer.querySelector<HTMLElement>('.epub-container');
+  }
+
+  /** epub.js 的默认 manager 在渲染时直接读取 settings.overflow，切换模式前必须同步改掉。 */
+  private applyScrollerOverflow(flow: ReaderFlow): void {
+    const overflow = flow === 'scroll' ? 'auto' : 'hidden';
+    const manager = this.managerInternal();
+    if (manager?.settings) manager.settings.overflow = overflow;
+    const settings = (this.rendition as unknown as { settings?: { overflow?: string } }).settings;
+    if (settings) settings.overflow = overflow;
   }
 
   /** 重排后回到原 CFI；期间屏蔽 relocated，恢复完成才向外部报告位置。 */
@@ -351,37 +373,51 @@ class EpubReader implements ReaderEngine {
 
   /** iframe 内滚轮不会冒泡到宿主，交给引擎统一处理翻页或滚动。 */
   forwardWheel(event: WheelEvent): void {
-    this.handleWheel(event, true);
+    this.handleWheel(event);
   }
 
-  private handleWheel(event: WheelEvent, fromFrame: boolean): void {
+  private handleWheel(event: WheelEvent): void {
     if (this.destroyed || event.ctrlKey) return;
-    const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
-    if (!Number.isFinite(delta) || Math.abs(delta) < 1) return;
+    const rawDelta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+    if (!Number.isFinite(rawDelta) || Math.abs(rawDelta) < 1) return;
     if (this.flowMode === 'scroll') {
       const scroller = this.scroller();
       if (!scroller) return;
-      if (fromFrame) {
-        event.preventDefault();
-        scroller.scrollTop += delta;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? Math.max(scroller.clientHeight, 200) : 1;
+      const delta = rawDelta * unit;
+      event.preventDefault();
+      const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      if (max > 2) {
+        const next = Math.max(0, Math.min(max, scroller.scrollTop + delta));
+        if (next !== scroller.scrollTop) scroller.scrollTop = next;
+        const atBoundary = delta > 0 ? next >= max - 1 : next <= 1;
+        if (!atBoundary) {
+          this.lastWheelAt = 0;
+          return;
+        }
       }
-      const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
-      const atTop = scroller.scrollTop <= 2;
-      if ((delta > 0 && atBottom) || (delta < 0 && atTop)) {
-        const now = performance.now();
-        if (now - this.lastWheelAt < 500) return;
-        this.lastWheelAt = now;
-        if (delta > 0) void this.next();
-        else void this.prev();
-      }
+      // 到达当前章节头尾后再切到相邻章节，限频并加锁，避免惯性滚动连跳多章。
+      if (this.chapterTurnPending) return;
+      const now = performance.now();
+      if (now - this.lastWheelAt < 500) return;
+      this.lastWheelAt = now;
+      this.chapterTurnPending = true;
+      const turn = delta > 0 ? this.next() : this.prev();
+      void Promise.resolve(turn)
+        .catch(() => {
+          /* 已到书首/书末 */
+        })
+        .finally(() => {
+          this.chapterTurnPending = false;
+        });
       return;
     }
     event.preventDefault();
-    if (Math.abs(delta) < 4) return;
+    if (Math.abs(rawDelta) < 4) return;
     const now = performance.now();
     if (now - this.lastWheelAt < 260) return;
     this.lastWheelAt = now;
-    if (delta > 0) void this.next();
+    if (rawDelta > 0) void this.next();
     else void this.prev();
   }
 
@@ -1038,13 +1074,59 @@ class EpubReader implements ReaderEngine {
     this.restoreWithCfi(cfi);
   }
 
+  /** 连续滚动模式下按像素滚动（键盘上下键使用）。 */
+  scrollBy(delta: number): void {
+    if (this.destroyed || this.flowMode !== 'scroll') return;
+    const scroller = this.scroller();
+    if (!scroller) return;
+    const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const next = Math.max(0, Math.min(max, scroller.scrollTop + delta));
+    if (next === scroller.scrollTop) return;
+    scroller.scrollTop = next;
+    this.reportCurrent();
+  }
+
   setFlow(flow: ReaderFlow): void {
     if (this.destroyed || flow === this.flowMode) return;
     const cfi = this.currentCfi();
+    this.cancelRelayout();
+    const token = ++this.relayoutToken;
     this.flowMode = flow;
     this.suppressRelocate = true;
-    this.rendition.flow(flow === 'scroll' ? 'scrolled-doc' : 'paginated');
-    this.restoreWithCfi(cfi);
+    this.chapterTurnPending = false;
+    this.lastWheelAt = 0;
+    this.applyScrollerOverflow(flow);
+    // 暂停 rendition.flow() 内部的自动重显，由下面统一 clear + display，避免两次 display 互相打断。
+    const renditionState = this.rendition as unknown as { location?: unknown };
+    const previousLocation = renditionState.location;
+    renditionState.location = undefined;
+    try {
+      this.rendition.flow(flow === 'scroll' ? 'scrolled-doc' : 'paginated');
+    } finally {
+      renditionState.location = previousLocation;
+    }
+    try {
+      this.managerInternal()?.clear?.();
+    } catch {
+      /* 视图已清空 */
+    }
+    void (async () => {
+      await delay(40);
+      if (this.destroyed || token !== this.relayoutToken) return;
+      try {
+        if (cfi) await this.rendition.display(cfi);
+        else await this.rendition.display();
+      } catch {
+        /* 切换失败时由 reportCurrent 保留可用的当前位置 */
+      }
+      if (this.destroyed || token !== this.relayoutToken) return;
+      if (flow === 'scroll' && !cfi) {
+        const scroller = this.scroller();
+        if (scroller) scroller.scrollTop = 0;
+      }
+      this.suppressRelocate = false;
+      this.reportCurrent();
+    })();
   }
 
   applyStyle(style: ReaderStyle): void {
@@ -1136,6 +1218,8 @@ export async function openEpub(options: OpenEpubOptions): Promise<{
     width: '100%',
     height: '100%',
     flow: flow === 'scroll' ? 'scrolled-doc' : 'paginated',
+    // epub.js 默认 manager 创建舞台容器时直接读取 overflow；不传会导致滚动模式容器无法滚动。
+    overflow: flow === 'scroll' ? 'auto' : 'hidden',
     spread: 'none',
     manager: 'default',
     // WebView2 对 about:srcdoc 更敏感；blobUrl 可避免首次渲染的 sandbox 报错。
